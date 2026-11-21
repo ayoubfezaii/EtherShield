@@ -1,0 +1,113 @@
+# Pipeline d'integration continue EtherShield
+#
+# A chaque push : installation des dependances, compilation, tests Hardhat avec
+# rapport de gaz, puis audit statique avec Slither. Les rapports (gaz et Slither)
+# sont conserves comme artefacts telechargeables depuis l'onglet Actions.
+
+name: Pipeline
+
+on:
+  push:
+  # Permet aussi de relancer le pipeline a la main depuis l'onglet Actions
+  # (pratique pour la demonstration).
+  workflow_dispatch:
+
+# Le pipeline ne fait que lire le depot : droits minimaux.
+permissions:
+  contents: read
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Job 1 : compilation et tests
+  # ---------------------------------------------------------------------------
+  tests:
+    name: Compilation et tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Recuperer le code
+        uses: actions/checkout@v7
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      # `npm ci` installe exactement les versions de package-lock.json.
+      - name: Installer les dependances
+        run: npm ci
+
+      - name: Compiler les contrats
+        run: npx hardhat compile
+
+      # Le rapport de gaz est active dans hardhat.config.js : il est ecrit
+      # dans gas-report.txt a chaque execution des tests.
+      - name: Lancer les tests (avec rapport de gaz)
+        run: npx hardhat test
+
+      # Affiche le rapport de gaz dans le resume de l'execution (page du run).
+      - name: Publier le rapport de gaz dans le resume
+        if: always()
+        run: |
+          if [ -f gas-report.txt ]; then
+            echo '## Rapport de gaz' >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            cat gas-report.txt >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Sauvegarder le rapport de gaz
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rapport-gaz
+          path: gas-report.txt
+          if-no-files-found: warn
+
+  # ---------------------------------------------------------------------------
+  # Job 2 : audit statique Slither
+  # ---------------------------------------------------------------------------
+  slither:
+    name: Audit Slither
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Recuperer le code
+        uses: actions/checkout@v7
+
+      # L'action installe Node.js, les dependances npm et compile le projet
+      # Hardhat elle-meme, puis lance Slither sur tous les contrats.
+      #
+      # fail-on: none -> le pipeline ne doit PAS echouer a cause des failles :
+      # les contrats de contracts/vulnerable sont vulnerables volontairement,
+      # Slither DOIT donc y trouver des problemes. Le but est de les documenter.
+      #
+      # --checklist produit un rapport Markdown, recupere dans la sortie `stdout`.
+      # --markdown-root transforme les references de lignes en liens vers GitHub.
+      - name: Lancer Slither
+        id: slither
+        uses: crytic/slither-action@v0.4.2
+        with:
+          node-version: 22
+          fail-on: none
+          slither-args: --checklist --markdown-root ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/
+
+      # La sortie passe par une variable d'environnement (et non directement
+      # dans le script) pour eviter que son contenu soit interprete par le shell.
+      - name: Enregistrer le rapport Slither
+        if: always()
+        env:
+          RAPPORT_SLITHER: ${{ steps.slither.outputs.stdout }}
+        run: |
+          printf '%s\n' "$RAPPORT_SLITHER" > slither-report.md
+          echo '## Audit Slither' >> "$GITHUB_STEP_SUMMARY"
+          cat slither-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sauvegarder le rapport Slither
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rapport-slither
+          path: slither-report.md
+          if-no-files-found: warn

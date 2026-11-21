@@ -4,32 +4,54 @@ Module Blockchain, TEK-UP, ING-4-SSIR
 
 ## 1. Objet du rapport
 
-Ce rapport présente trois vulnérabilités classiques des smart contracts Ethereum, reproduites dans un laboratoire local. Pour chacune, il décrit le mécanisme de la faille, sa sévérité, son impact, la correction appliquée et les tests qui en apportent la preuve.
+Ce rapport présente trois vulnérabilités classiques des smart contracts Ethereum, reproduites dans un laboratoire local. Pour chacune, il décrit la faille, sa sévérité, son impact, sa cause racine, la preuve apportée par les tests, la correction appliquée, le résultat de la validation et les limites qui subsistent après correction. Une section est réservée aux résultats de l'audit statique Slither.
 
-Tout le laboratoire s'exécute sur le réseau local Hardhat, avec des comptes de test. Aucun fonds réel ni réseau public n'est impliqué.
+Tout le laboratoire s'exécute sur le réseau local Hardhat, avec des comptes de test et des fonds fictifs. Aucun fonds réel ni réseau public n'est impliqué.
 
-## 2. Synthèse
+## 2. Périmètre et méthode
 
-| # | Vulnérabilité | Référence | Sévérité | Impact démontré | Correction |
-|---|---|---|---|---|---|
-| 1 | Réentrance | SWC-107 | Critique | Vol de tous les fonds de la banque (5 ETH volés avec 1 ETH de mise) | Patron Checks-Effects-Interactions et verrou anti-réentrance |
-| 2 | Contrôle d'accès manquant | SWC-105 / SWC-106 | Critique | Prise de contrôle du contrat et vol des 10 ETH du coffre | Modificateur `seulProprietaire` sur chaque fonction sensible |
-| 3 | Authentification par `tx.origin` | SWC-115 | Élevée | Vol des 10 ETH du portefeuille par hameçonnage | Authentification par `msg.sender` |
+| Élément | Contenu |
+|---|---|
+| Contrats vulnérables | `contracts/vulnerable/` : `BanqueVulnerable`, `CoffreVulnerable`, `PortefeuilleVulnerable` |
+| Contrats corrigés | `contracts/fixed/` : `BanqueSecurisee`, `CoffreSecurise`, `PortefeuilleSecurise` |
+| Contrats d'attaque | `contracts/attackers/` : `AttaquantReentrance`, `AttaquantPhishing` |
+| Tests | `test/01-reentrance.test.js`, `test/02-controle-acces.test.js`, `test/03-tx-origin.test.js` |
+| Outils | Hardhat 2, Solidity 0.8.24, ethers v6, Mocha/Chai, hardhat-gas-reporter, Slither |
+| Intégration continue | GitHub Actions, `.github/workflows/pipeline.yml` |
+
+Démarche suivie pour chaque vulnérabilité :
+
+1. écrire un contrat contenant la faille ;
+2. écrire un test qui exploite la faille et vérifie que l'attaque réussit (test `FAILLE`) ;
+3. écrire le contrat corrigé ;
+4. rejouer exactement la même attaque et vérifier qu'elle échoue (test `CORRECTION`) ;
+5. vérifier que l'usage légitime fonctionne dans les deux versions ;
+6. confronter le résultat à l'analyse statique de Slither (section 7).
+
+## 3. Synthèse
+
+| # | Vulnérabilité | Référence | Sévérité | Impact démontré | Correction | Validation |
+|---|---|---|---|---|---|---|
+| 1 | Réentrance | SWC-107 | Critique | 5 ETH des clients volés avec 1 ETH de mise | Patron Checks-Effects-Interactions et verrou anti-réentrance | 4/4 tests réussis |
+| 2 | Contrôle d'accès manquant | SWC-105 / SWC-106 | Critique | Prise de contrôle du coffre et vol de ses 10 ETH | Modificateur `seulProprietaire` sur chaque fonction sensible | 5/5 tests réussis |
+| 3 | Authentification par `tx.origin` | SWC-115 | Élevée | 10 ETH du portefeuille volés par hameçonnage | Authentification par `msg.sender` | 5/5 tests réussis |
 
 Échelle de sévérité utilisée :
 
 - **Critique** : perte totale des fonds, exploitable par n'importe qui, sans condition préalable.
 - **Élevée** : perte totale des fonds, mais l'attaque exige une action de la victime.
+- **Moyenne** : perte partielle ou blocage temporaire des fonds, ou attaque sous conditions fortes.
+- **Faible** : écart aux bonnes pratiques sans impact direct démontré.
 
-## 3. Vulnérabilité n°1 : réentrance
+## 4. Vulnérabilité n°1 : réentrance
 
 Fichiers : `contracts/vulnerable/BanqueVulnerable.sol`, `contracts/fixed/BanqueSecurisee.sol`, `contracts/attackers/AttaquantReentrance.sol`, `test/01-reentrance.test.js`.
 
-### 3.1 Description
+### 4.1 Description
 
-Quand un contrat envoie des ethers à une adresse avec `call`, et que cette adresse est elle-même un contrat, la fonction `receive()` du destinataire s'exécute. Pendant ce temps, le contrat émetteur est « en pause » au milieu de sa fonction. Le destinataire peut en profiter pour rappeler cette même fonction : c'est la réentrance.
+`BanqueVulnerable` est une banque minimale : chaque client dépose des ethers avec `deposer()` et les récupère avec `retirer()`.
 
-La faille apparaît lorsque le contrat met son état à jour **après** l'appel externe :
+Quand un contrat envoie des ethers avec `call` à une adresse qui est elle-même un contrat, la fonction `receive()` du destinataire s'exécute. Pendant ce temps, la banque est « en pause » au milieu de `retirer()`. Le destinataire peut en profiter pour rappeler `retirer()` avant que la première exécution soit terminée : c'est la réentrance.
 
 ```solidity
 function retirer() external {
@@ -43,9 +65,7 @@ function retirer() external {
 }
 ```
 
-Pendant l'étape 2, le solde de l'appelant n'est pas encore remis à zéro. Chaque rappel de `retirer()` repasse donc la vérification et déclenche un nouveau paiement.
-
-### 3.2 Scénario d'attaque
+Scénario d'attaque :
 
 1. Alice et Bob déposent 3 ETH et 2 ETH dans la banque.
 2. L'attaquant déploie `AttaquantReentrance` et appelle `attaquer()` avec 1 ETH.
@@ -54,15 +74,37 @@ Pendant l'étape 2, le solde de l'appelant n'est pas encore remis à zéro. Chaq
 5. `receive()` rappelle `retirer()`. Le solde enregistré vaut toujours 1 ETH : la banque paie de nouveau.
 6. La boucle continue tant que la banque possède au moins 1 ETH.
 
-Résultat mesuré par le test : `retirer()` est rappelée 5 fois, la banque passe de 6 ETH à 0, et l'attaquant repart avec 6 ETH (sa mise plus les 5 ETH des clients).
+### 4.2 Sévérité : critique
 
-### 3.3 Sévérité : critique
-
-- **Exploitabilité** : n'importe qui peut lancer l'attaque, en une seule transaction, sans privilège particulier.
-- **Impact** : perte de la totalité des fonds du contrat. Les soldes d'Alice et Bob restent affichés dans le contrat, mais il n'y a plus d'ethers pour les honorer.
+- **Exploitabilité** : n'importe qui peut lancer l'attaque, en une seule transaction, sans privilège particulier. Il suffit d'être client de la banque.
 - **Précédent réel** : l'attaque de The DAO (2016), environ 3,6 millions d'ETH détournés, qui a conduit à la scission entre Ethereum et Ethereum Classic.
 
-### 3.4 Correction
+### 4.3 Impact
+
+- Perte de la totalité des ethers détenus par la banque, quel que soit leur propriétaire.
+- La comptabilité interne devient fausse : les soldes d'Alice et Bob sont toujours affichés (3 ETH et 2 ETH), mais il n'y a plus d'ethers pour les honorer. Leurs retraits échouent.
+- L'attaque tient en une transaction : aucune surveillance humaine n'a le temps de réagir.
+
+### 4.4 Cause racine
+
+L'ordre des opérations dans `retirer()` : l'appel externe (envoi des ethers) a lieu **avant** la mise à jour de l'état (remise à zéro du solde). Pendant l'appel externe, le contrat est dans un état incohérent : l'argent est parti, mais le solde dit encore qu'il est dû. Deux facteurs aggravent le problème :
+
+- `call` transmet tout le gaz restant au destinataire, qui peut donc exécuter du code arbitraire ;
+- aucun mécanisme n'empêche de rentrer une seconde fois dans la fonction.
+
+### 4.5 Preuve
+
+Test : `1 - Reentrance > BanqueVulnerable > FAILLE : l'attaquant vide la banque avec une mise de 1 ETH`.
+
+Ce que le test vérifie après l'attaque :
+
+- le solde de la banque passe de 5 ETH (avant l'attaque) à 0 ;
+- le contrat d'attaque détient 6 ETH, soit sa mise de 1 ETH plus les 5 ETH des clients ;
+- `retirer()` a été rappelée 5 fois (compteur `nombreReentrees`) ;
+- les soldes internes d'Alice (3 ETH) et Bob (2 ETH) sont inchangés, mais le retrait d'Alice échoue avec `Echec envoi` ;
+- l'attaquant rapatrie les 6 ETH sur son compte avec `recupererButin()`.
+
+### 4.6 Correction
 
 `BanqueSecurisee` combine deux protections.
 
@@ -93,23 +135,35 @@ modifier nonReentrant() {
 }
 ```
 
-Le CEI suffit à corriger cette fonction. Le verrou est une défense en profondeur : il protège aussi contre les oublis lors d'évolutions futures du contrat. En production, on utilise le `ReentrancyGuard` d'OpenZeppelin, qui applique le même principe.
+Le CEI suffit à corriger cette fonction. Le verrou est une défense en profondeur : il protège aussi contre un oubli lors d'une évolution future du contrat.
 
-### 3.5 Preuve par les tests
+### 4.7 Résultat de validation
 
-| Test | Ce qu'il démontre |
+| Test | Résultat |
 |---|---|
-| `FAILLE : l'attaquant vide la banque avec une mise de 1 ETH` | La banque vulnérable est vidée, 5 réentrées sont comptées, Alice ne peut plus retirer. |
-| `CORRECTION : la meme attaque echoue et les fonds restent intacts` | La même attaque est annulée (`Echec envoi`), la banque conserve ses 5 ETH, Alice et Bob retirent normalement. |
-| `fonctionne normalement pour un client honnete` (deux versions) | Le dépôt et le retrait légitimes fonctionnent avant comme après correction. |
+| `BanqueVulnerable > fonctionne normalement pour un client honnete` | Réussi : Alice retire exactement ses 3 ETH. |
+| `BanqueVulnerable > FAILLE : l'attaquant vide la banque avec une mise de 1 ETH` | Réussi : l'attaque fonctionne, la faille est démontrée. |
+| `BanqueSecurisee > fonctionne normalement pour un client honnete` | Réussi : la correction ne casse pas l'usage légitime. |
+| `BanqueSecurisee > CORRECTION : la meme attaque echoue et les fonds restent intacts` | Réussi : la transaction d'attaque est entièrement annulée (`Echec envoi`), la banque conserve 5 ETH, le contrat d'attaque n'a rien gagné, Alice et Bob retirent normalement. |
 
-## 4. Vulnérabilité n°2 : contrôle d'accès manquant
+Conclusion : la faille est démontrée sur la version vulnérable et corrigée sur la version sécurisée.
+
+### 4.8 Limites résiduelles
+
+- **Verrou limité aux fonctions marquées.** Le verrou ne protège que les fonctions qui portent `nonReentrant`. Si une nouvelle fonction qui modifie `soldes` est ajoutée sans ce modificateur, une réentrance « inter-fonctions » redevient possible.
+- **Réentrance en lecture seule.** Pendant un retrait, `soldeTotal()` peut être lue par un autre contrat. Ici, avec le CEI, l'état est déjà cohérent au moment de l'appel externe, mais un contrat tiers qui se fierait à cette valeur doit rester prudent.
+- **Destinataire qui refuse les ethers.** Si un client est un contrat dont `receive()` échoue toujours, son propre retrait échoue toujours. Ses fonds restent bloqués, sans effet sur les autres clients. Un modèle « pull payment » plus élaboré permettrait de retirer vers une autre adresse.
+- **Code non audité.** Le verrou est écrit à la main à des fins pédagogiques. En production, on utilise le `ReentrancyGuard` d'OpenZeppelin, audité et moins coûteux en gaz.
+- **Couverture des tests.** Les tests rejouent un seul scénario d'attaque (réentrance sur la même fonction). Ils ne prouvent pas l'absence de toute autre forme de réentrance.
+- **Coût.** Le verrou augmente le coût de `retirer()` d'environ 16 000 gaz (section 9).
+
+## 5. Vulnérabilité n°2 : contrôle d'accès manquant
 
 Fichiers : `contracts/vulnerable/CoffreVulnerable.sol`, `contracts/fixed/CoffreSecurise.sol`, `test/02-controle-acces.test.js`.
 
-### 4.1 Description
+### 5.1 Description
 
-En Solidity, une fonction `public` ou `external` peut être appelée par n'importe quelle adresse. C'est au développeur de restreindre explicitement les fonctions sensibles. Dans `CoffreVulnerable`, la fonction qui change le propriétaire a été laissée sans aucune vérification :
+`CoffreVulnerable` est un coffre que tout le monde peut alimenter, mais que seul son propriétaire est censé pouvoir vider. La fonction `retirerTout()` vérifie bien l'appelant. En revanche, la fonction qui change le propriétaire a été laissée sans aucune vérification :
 
 ```solidity
 function changerProprietaire(address nouveau) external {
@@ -117,9 +171,7 @@ function changerProprietaire(address nouveau) external {
 }
 ```
 
-La fonction `retirerTout()` vérifie bien que l'appelant est le propriétaire. Cette protection est pourtant inutile, puisque n'importe qui peut d'abord devenir propriétaire.
-
-### 4.2 Scénario d'attaque
+Scénario d'attaque :
 
 1. Le propriétaire déploie le coffre et y dépose 10 ETH.
 2. L'attaquant appelle `changerProprietaire(sonAdresse)`.
@@ -127,13 +179,33 @@ La fonction `retirerTout()` vérifie bien que l'appelant est le propriétaire. C
 
 Aucun contrat d'attaque n'est nécessaire : deux transactions depuis un compte ordinaire suffisent.
 
-### 4.3 Sévérité : critique
+### 5.2 Sévérité : critique
 
-- **Exploitabilité** : triviale. Aucune compétence technique particulière, aucune condition préalable.
-- **Impact** : perte de la totalité des fonds et perte définitive du contrôle du contrat par son propriétaire légitime.
+- **Exploitabilité** : triviale. Aucune compétence technique particulière, aucune condition préalable, aucun contrat à écrire.
 - **Précédents réels** : les deux incidents du portefeuille multi-signatures Parity (2017), dus à une fonction d'initialisation restée accessible à tous. Le premier a permis le vol d'environ 150 000 ETH, le second a gelé environ 513 000 ETH. Les défauts de contrôle d'accès figurent en tête du classement OWASP Smart Contract Top 10.
 
-### 4.4 Correction
+### 5.3 Impact
+
+- Perte de la totalité des fonds du coffre.
+- Perte définitive du contrôle du contrat par son propriétaire légitime : il ne peut ni récupérer la propriété, ni retirer les fonds déposés ensuite.
+- Tout dépôt futur dans le coffre profite à l'attaquant.
+
+### 5.4 Cause racine
+
+En Solidity, une fonction `public` ou `external` est appelable par **n'importe quelle adresse** tant qu'on ne la restreint pas explicitement. Le développeur a protégé la fonction de retrait, mais pas la fonction qui décide **qui** a le droit de retirer. Le contrôle d'accès a été pensé fonction par fonction au lieu d'être appliqué à toutes les fonctions sensibles. Une protection est aussi faible que la fonction la moins protégée qui permet de la contourner.
+
+### 5.5 Preuve
+
+Test : `2 - Controle d'acces manquant > CoffreVulnerable > FAILLE : n'importe qui peut se nommer proprietaire puis vider le coffre`.
+
+Ce que le test vérifie :
+
+- un retrait direct par l'attaquant est bien refusé (`Pas le proprietaire`) ;
+- l'attaquant appelle `changerProprietaire()` et devient propriétaire ;
+- il retire les 10 ETH : le coffre perd 10 ETH, l'attaquant en gagne 10 ;
+- le propriétaire d'origine est désormais refusé par `retirerTout()`.
+
+### 5.6 Correction
 
 `CoffreSecurise` centralise la règle d'accès dans un modificateur, appliqué à toutes les fonctions d'administration :
 
@@ -151,25 +223,42 @@ function changerProprietaire(address nouveau) external seulProprietaire {
 function retirerTout() external seulProprietaire { ... }
 ```
 
-Le refus de l'adresse zéro évite une erreur de manipulation qui bloquerait les fonds pour toujours. En production, on utilise les contrats `Ownable` ou `AccessControl` d'OpenZeppelin.
+Le refus de l'adresse zéro évite une erreur de manipulation qui bloquerait les fonds pour toujours. La fonction `deposer()` reste volontairement ouverte à tous.
 
-Bonne pratique associée : passer en revue chaque fonction `public` ou `external` et se demander qui a le droit de l'appeler.
+### 5.7 Résultat de validation
 
-### 4.5 Preuve par les tests
-
-| Test | Ce qu'il démontre |
+| Test | Résultat |
 |---|---|
-| `FAILLE : n'importe qui peut se nommer proprietaire puis vider le coffre` | L'attaquant devient propriétaire, retire les 10 ETH, et l'ancien propriétaire est rejeté. |
-| `CORRECTION : un inconnu ne peut pas changer le proprietaire` | L'appel est rejeté, le propriétaire reste inchangé. |
-| `CORRECTION : un inconnu ne peut pas vider le coffre` | L'appel est rejeté, les 10 ETH restent dans le coffre. |
-| `le proprietaire legitime peut retirer et transmettre la propriete` | Les fonctions d'administration restent utilisables par le propriétaire. |
-| `refuse l'adresse zero comme nouveau proprietaire` | La validation de l'adresse fonctionne. |
+| `CoffreVulnerable > FAILLE : n'importe qui peut se nommer proprietaire puis vider le coffre` | Réussi : l'attaque fonctionne, la faille est démontrée. |
+| `CoffreSecurise > CORRECTION : un inconnu ne peut pas changer le proprietaire` | Réussi : appel rejeté, propriétaire inchangé. |
+| `CoffreSecurise > CORRECTION : un inconnu ne peut pas vider le coffre` | Réussi : appel rejeté, les 10 ETH restent dans le coffre. |
+| `CoffreSecurise > le proprietaire legitime peut retirer et transmettre la propriete` | Réussi : l'événement `ProprietaireChange` est émis, l'ancien propriétaire perd ses droits, le nouveau retire les 10 ETH. |
+| `CoffreSecurise > refuse l'adresse zero comme nouveau proprietaire` | Réussi : appel rejeté avec `Adresse zero interdite`. |
 
-## 5. Vulnérabilité n°3 : authentification par `tx.origin`
+Conclusion : la faille est démontrée sur la version vulnérable et corrigée sur la version sécurisée, sans perte de fonctionnalité pour le propriétaire.
+
+### 5.8 Limites résiduelles
+
+- **Point unique de défaillance.** Toute la sécurité repose sur la clé privée d'un seul compte. Si elle est volée, l'attaquant obtient tous les droits. Un portefeuille multi-signatures ou un `AccessControl` à plusieurs rôles réduirait ce risque.
+- **Transfert de propriété en une étape.** Si le propriétaire se trompe d'adresse (adresse valide mais non contrôlée), le contrôle est perdu définitivement. Seule l'adresse zéro est filtrée. Le modèle `Ownable2Step` d'OpenZeppelin (le nouveau propriétaire doit accepter) élimine ce risque.
+- **Pas de délai.** Un propriétaire compromis peut vider le coffre immédiatement. Un délai (timelock) laisserait le temps de réagir.
+- **Détection par les outils.** Un contrôle d'accès manquant est une erreur de logique métier : un outil ne peut pas deviner qu'une fonction aurait dû être réservée. Les tests et la revue de code restent indispensables (section 7).
+- **Code non audité.** En production, on utilise `Ownable`, `Ownable2Step` ou `AccessControl` d'OpenZeppelin.
+
+## 6. Vulnérabilité n°3 : authentification par `tx.origin`
 
 Fichiers : `contracts/vulnerable/PortefeuilleVulnerable.sol`, `contracts/fixed/PortefeuilleSecurise.sol`, `contracts/attackers/AttaquantPhishing.sol`, `test/03-tx-origin.test.js`.
 
-### 5.1 Description
+### 6.1 Description
+
+`PortefeuilleVulnerable` est un portefeuille dont seul le propriétaire peut transférer les fonds. Il authentifie son propriétaire avec `tx.origin` :
+
+```solidity
+function transferer(address payable destinataire, uint256 montant) external {
+    require(tx.origin == proprietaire, "Pas le proprietaire");
+    ...
+}
+```
 
 Solidity expose deux variables qui identifient « qui appelle » :
 
@@ -180,7 +269,7 @@ Solidity expose deux variables qui identifient « qui appelle » :
 
 Lors d'un appel direct, les deux sont identiques. Elles diffèrent dès qu'un contrat intermédiaire s'intercale :
 
-```
+```text
 Propriétaire ──signe──> Contrat piège ──appelle──> Portefeuille
 
 vu depuis le Portefeuille :
@@ -188,18 +277,7 @@ vu depuis le Portefeuille :
   msg.sender = Contrat piège
 ```
 
-`PortefeuilleVulnerable` authentifie son propriétaire avec `tx.origin` :
-
-```solidity
-function transferer(address payable destinataire, uint256 montant) external {
-    require(tx.origin == proprietaire, "Pas le proprietaire");
-    ...
-}
-```
-
-Tout contrat avec lequel le propriétaire interagit peut donc agir en son nom auprès du portefeuille.
-
-### 5.2 Scénario d'attaque
+Scénario d'attaque :
 
 1. Le propriétaire détient 10 ETH dans son portefeuille.
 2. L'attaquant déploie `AttaquantPhishing`, qui expose une fonction d'apparence anodine, `reclamerRecompense()`.
@@ -207,12 +285,34 @@ Tout contrat avec lequel le propriétaire interagit peut donc agir en son nom au
 4. Le contrat piège appelle `transferer(attaquant, totalité du solde)` sur le portefeuille.
 5. Le portefeuille vérifie `tx.origin` : c'est bien le propriétaire. Les 10 ETH partent chez l'attaquant.
 
-### 5.3 Sévérité : élevée
+### 6.2 Sévérité : élevée
 
 - **Exploitabilité** : l'attaque exige que la victime signe une transaction vers le contrat piège. Cette condition la rend moins directe que les deux précédentes, d'où une sévérité élevée plutôt que critique. L'hameçonnage reste toutefois l'un des vecteurs d'attaque les plus courants de l'écosystème.
-- **Impact** : perte de la totalité des fonds du portefeuille en une seule transaction.
+- **Caractère trompeur** : en appel direct, la vérification par `tx.origin` semble fonctionner (un attaquant qui appelle lui-même `transferer()` est refusé). Un test superficiel ne révèle donc pas la faille.
 
-### 5.4 Correction
+### 6.3 Impact
+
+- Perte de la totalité des fonds du portefeuille en une seule transaction.
+- La victime a elle-même signé la transaction : du point de vue de la blockchain, l'opération est « légitime » et ne peut pas être annulée.
+- N'importe quel contrat avec lequel le propriétaire interagit (jeu, place de marché, airdrop) peut agir en son nom.
+
+### 6.4 Cause racine
+
+Confusion entre **l'origine de la transaction** et **l'appelant direct**. `tx.origin` répond à la question « qui a signé la transaction ? », alors que l'autorisation doit répondre à « qui me demande d'exécuter cette action ? ». En utilisant `tx.origin`, le portefeuille délègue implicitement ses droits à tous les contrats que son propriétaire appelle.
+
+### 6.5 Preuve
+
+Test : `3 - Authentification par tx.origin > PortefeuilleVulnerable > FAILLE : le portefeuille est vide si le proprietaire appelle le contrat piege`.
+
+Ce que le test vérifie :
+
+- le propriétaire appelle lui-même `reclamerRecompense()` sur le contrat piège ;
+- le portefeuille perd 10 ETH et l'attaquant en gagne 10 ;
+- le solde final du portefeuille est 0.
+
+Le test `refuse un appel direct de l'attaquant` montre en complément que la faille est invisible en appel direct.
+
+### 6.6 Correction
 
 `PortefeuilleSecurise` remplace `tx.origin` par `msg.sender` :
 
@@ -220,22 +320,89 @@ Tout contrat avec lequel le propriétaire interagit peut donc agir en son nom au
 require(msg.sender == proprietaire, "Pas le proprietaire");
 ```
 
-Dans le scénario d'attaque, `msg.sender` vaut l'adresse du contrat piège : l'appel est rejeté.
+Dans le scénario d'attaque, `msg.sender` vaut l'adresse du contrat piège : l'appel est rejeté. Règle générale : ne jamais utiliser `tx.origin` pour une décision d'autorisation.
 
-Règle générale : ne jamais utiliser `tx.origin` pour une décision d'autorisation.
+### 6.7 Résultat de validation
 
-### 5.5 Preuve par les tests
-
-| Test | Ce qu'il démontre |
+| Test | Résultat |
 |---|---|
-| `refuse un appel direct de l'attaquant` | La vérification par `tx.origin` semble fonctionner en appel direct, ce qui rend la faille trompeuse. |
-| `FAILLE : le portefeuille est vide si le proprietaire appelle le contrat piege` | Les 10 ETH passent du portefeuille à l'attaquant. |
-| `CORRECTION : le meme hameconnage echoue et les fonds restent intacts` | Le même appel est rejeté, les 10 ETH restent dans le portefeuille. |
-| `fonctionne normalement quand le proprietaire appelle directement` (deux versions) | L'usage légitime fonctionne avant comme après correction. |
+| `PortefeuilleVulnerable > fonctionne normalement quand le proprietaire appelle directement` | Réussi : transfert de 1 ETH vers un ami. |
+| `PortefeuilleVulnerable > refuse un appel direct de l'attaquant` | Réussi : la protection semble fonctionner en appel direct. |
+| `PortefeuilleVulnerable > FAILLE : le portefeuille est vide si le proprietaire appelle le contrat piege` | Réussi : l'attaque fonctionne, la faille est démontrée. |
+| `PortefeuilleSecurise > fonctionne normalement quand le proprietaire appelle directement` | Réussi : la correction ne casse pas l'usage légitime. |
+| `PortefeuilleSecurise > CORRECTION : le meme hameconnage echoue et les fonds restent intacts` | Réussi : appel rejeté avec `Pas le proprietaire`, les 10 ETH restent dans le portefeuille. |
 
-## 6. Exécution des tests
+Conclusion : la faille est démontrée sur la version vulnérable et corrigée sur la version sécurisée, sans aucun surcoût en gaz (section 9).
 
-Prérequis : Node.js 18 ou plus récent.
+### 6.8 Limites résiduelles
+
+- **L'hameçonnage reste possible sous une autre forme.** La correction empêche un contrat intermédiaire d'agir au nom du propriétaire. Elle n'empêche pas un attaquant de convaincre le propriétaire de signer directement un appel `transferer(adresseAttaquant, montant)` sur son propre portefeuille. Ce risque relève de la vigilance de l'utilisateur et de l'interface (affichage clair des transactions avant signature).
+- **Point unique de défaillance.** Comme pour le coffre, la sécurité repose sur la clé d'un seul compte.
+- **`tx.origin` dans d'autres usages.** Certains contrats utilisent `tx.origin == msg.sender` pour vérifier que l'appelant est un compte humain et non un contrat. Depuis l'EIP-7702 (mise à jour Pectra), un compte peut porter du code : cette vérification n'est plus fiable et ne doit pas servir de mécanisme de sécurité.
+
+## 7. Audit Slither
+
+### 7.1 Méthode
+
+[Slither](https://github.com/crytic/slither) est un outil d'analyse statique pour Solidity, développé par Trail of Bits. Il examine le code source sans l'exécuter et signale les motifs dangereux connus (« détecteurs »).
+
+Slither est lancé automatiquement à chaque push par le pipeline GitHub Actions (`.github/workflows/pipeline.yml`, job « Audit Slither »), avec l'action officielle `crytic/slither-action`. Il analyse tous les contrats du dossier `contracts/`.
+
+Le pipeline est configuré avec `fail-on: none` : il ne doit pas échouer à cause des failles, puisque les contrats de `contracts/vulnerable/` sont volontairement vulnérables. Le but est de documenter ce que l'outil détecte.
+
+Pour récupérer les résultats :
+
+1. ouvrir l'onglet **Actions** du dépôt GitHub ;
+2. ouvrir la dernière exécution du workflow **Pipeline** ;
+3. lire le rapport dans le résumé de l'exécution (section « Audit Slither »), ou télécharger l'artefact **rapport-slither** (fichier `slither-report.md`).
+
+### 7.2 Résultats attendus
+
+Le tableau ci-dessous indique ce que l'on s'attend à voir, d'après les détecteurs documentés de Slither. Il doit être confronté aux résultats réels (section 7.3).
+
+| Contrat | Fonction | Détecteur attendu | Lien avec le laboratoire |
+|---|---|---|---|
+| `BanqueVulnerable` | `retirer()` | `reentrancy-eth` (sévérité haute) | Faille n°1 : écriture d'état après un envoi d'ethers. |
+| `PortefeuilleVulnerable` | `transferer()` | `tx-origin` (sévérité moyenne) | Faille n°3 : autorisation par `tx.origin`. |
+| `CoffreVulnerable` | `changerProprietaire()` | `missing-zero-check` (sévérité faible) | Signale seulement l'absence de vérification de l'adresse zéro, pas le contrôle d'accès manquant. |
+| `BanqueSecurisee`, `CoffreSecurise` | `retirer()`, `retirerTout()` | possiblement `reentrancy-events` (sévérité faible) | Événement émis après l'envoi d'ethers. Sans danger ici grâce au CEI et au verrou : faux positif probable. |
+| Tous | fonctions utilisant `call` | `low-level-calls` (informatif) | Usage volontaire de `call` pour envoyer des ethers. |
+| `AttaquantReentrance` | `receive()`, `attaquer()` | détecteurs de réentrance | Contrat d'attaque : comportement voulu. |
+
+Point important : Slither n'a pas de détecteur capable de dire qu'une fonction « aurait dû » être réservée au propriétaire. La faille n°2 risque donc de ne pas être signalée en tant que telle. C'est une limite connue de l'analyse statique face aux erreurs de logique métier.
+
+### 7.3 Résultats obtenus
+
+Date de l'exécution : _à compléter_
+Lien vers l'exécution GitHub Actions : _à compléter_
+Version de Slither : _à compléter_
+
+Résumé des résultats :
+
+| Contrat | Fonction | Détecteur | Sévérité Slither | Vrai positif / faux positif | Faille du laboratoire |
+|---|---|---|---|---|---|
+| _à compléter_ | | | | | |
+
+Sortie brute de Slither (coller ici le contenu de `slither-report.md`) :
+
+```text
+À compléter
+```
+
+### 7.4 Analyse
+
+_À compléter après lecture des résultats. Questions à traiter :_
+
+- _Slither détecte-t-il la réentrance de `BanqueVulnerable` ? et l'usage de `tx.origin` dans `PortefeuilleVulnerable` ?_
+- _Le contrôle d'accès manquant de `CoffreVulnerable` est-il signalé ? Sinon, pourquoi ?_
+- _Les contrats corrigés font-ils encore l'objet d'alertes ? Sont-elles de vrais problèmes ou des faux positifs ?_
+- _Qu'apportent les tests que Slither n'apporte pas, et inversement ?_
+
+## 8. Exécution
+
+### 8.1 Tests
+
+Prérequis : Node.js 20 ou plus récent.
 
 ```bash
 npm install
@@ -260,15 +427,31 @@ Résultat obtenu : 14 tests réussis sur 14.
 
 Convention de nommage : un test `FAILLE` réussit quand l'attaque fonctionne sur le contrat vulnérable, un test `CORRECTION` réussit quand la même attaque échoue sur le contrat corrigé.
 
-## 7. Analyse du gaz
+### 8.2 Déploiement sur un nœud local
 
-### 7.1 Méthode
+```bash
+# Terminal 1 : démarrer le nœud local (20 comptes de test avec 10 000 ETH fictifs chacun)
+npx hardhat node
+
+# Terminal 2 : déployer les 6 contrats (3 vulnérables, 3 corrigés)
+npx hardhat run scripts/deploy.js --network localhost
+```
+
+Le script refuse de s'exécuter sur un autre réseau que le réseau Hardhat local (chainId 31337).
+
+### 8.3 Intégration continue
+
+À chaque push, le pipeline GitHub Actions installe les dépendances, compile les contrats, lance les tests avec le rapport de gaz, puis lance Slither. Le rapport de gaz (`rapport-gaz`) et le rapport Slither (`rapport-slither`) sont disponibles en artefacts de chaque exécution.
+
+## 9. Analyse du gaz
+
+### 9.1 Méthode
 
 Le plugin `hardhat-gas-reporter` (inclus dans `hardhat-toolbox`) est activé dans `hardhat.config.js`. À chaque exécution de `npx hardhat test`, il mesure le gaz consommé par chaque fonction appelée et par chaque déploiement, puis écrit le résultat dans `gas-report.txt` à la racine du projet.
 
 Conditions de mesure : Solidity 0.8.24, optimiseur désactivé, réseau local Hardhat. Les valeurs ci-dessous sont copiées du rapport généré. Seules les transactions réussies sont mesurées : les appels rejetés (attaques bloquées) n'apparaissent pas.
 
-### 7.2 Tableau comparatif
+### 9.2 Tableau comparatif
 
 | Vulnérabilité | Opération | Version vulnérable (gaz) | Version corrigée (gaz) | Écart |
 |---|---|---:|---:|---:|
@@ -292,7 +475,7 @@ Conditions de mesure : Solidity 0.8.24, optimiseur désactivé, réseau local Ha
 | `AttaquantPhishing` | Déploiement | 224 862 |
 | | `reclamerRecompense()` (contre le portefeuille vulnérable) | 38 442 |
 
-### 7.3 Interprétation
+### 9.3 Interprétation
 
 **Réentrance : la correction coûte plus cher.**
 
@@ -317,11 +500,11 @@ Le surcoût est justifié sans hésitation : 190 gaz par appel et un déploiemen
 
 C'est le cas le plus net : la sécurité est gratuite, il n'y a aucune raison de conserver `tx.origin`.
 
-### 7.4 Exemple de conversion du gaz en ETH
+### 9.4 Exemple de conversion du gaz en ETH
 
 Formule du cours :
 
-```
+```text
 frais = gaz utilisé × (frais de base + pourboire)
 ```
 
@@ -329,34 +512,38 @@ Hypothèses : frais de base de 10 gwei, pourboire de 2 gwei. Rappel : 1 ETH = 1 
 
 Un retrait sur la banque corrigée, `BanqueSecurisee.retirer()`, consomme 46 152 gaz :
 
-```
+```text
 46 152 × (10 + 2) = 553 824 gwei = 0,000553824 ETH
 ```
 
 Le même retrait sur la banque vulnérable consomme 30 299 gaz :
 
-```
+```text
 30 299 × (10 + 2) = 363 588 gwei = 0,000363588 ETH
 ```
 
 La protection contre la réentrance coûte donc 190 236 gwei de plus par retrait, soit 0,000190236 ETH. Dans le test d'attaque, la faille permet de voler 5 ETH en une seule transaction.
 
-### 7.5 Limites
+### 9.5 Limites
 
 - Les mesures sont faites sans optimiseur. Avec l'optimiseur de Solidity activé, les valeurs absolues baisseraient, mais le sens des écarts resterait le même.
 - La colonne « # calls » de `gas-report.txt` compte certaines transactions plusieurs fois avec cette version du plugin. Elle ne doit pas être utilisée ; les valeurs de gaz, elles, sont identiques d'un appel à l'autre (colonnes Min et Max vides).
+- Les tests lancés contre un nœud local (`--network localhost`) réécrivent aussi `gas-report.txt`. Pour obtenir le rapport complet, relancer `npx hardhat test` sans option.
 
-## 8. Recommandations générales
+## 10. Recommandations générales
 
 1. Appliquer systématiquement l'ordre Checks-Effects-Interactions dans toute fonction qui effectue un appel externe.
 2. Protéger chaque fonction sensible par un contrôle d'accès explicite, et auditer la visibilité de toutes les fonctions.
 3. Authentifier avec `msg.sender`, jamais avec `tx.origin`.
-4. S'appuyer sur des bibliothèques auditées (OpenZeppelin : `ReentrancyGuard`, `Ownable`, `AccessControl`) plutôt que de réécrire ces mécanismes.
-5. Écrire des tests d'attaque en plus des tests fonctionnels, et compléter par des outils d'analyse statique comme Slither.
+4. S'appuyer sur des bibliothèques auditées (OpenZeppelin : `ReentrancyGuard`, `Ownable2Step`, `AccessControl`) plutôt que de réécrire ces mécanismes.
+5. Combiner plusieurs méthodes de vérification : tests d'attaque, analyse statique (Slither) et revue de code. Aucune ne suffit seule.
+6. Automatiser ces vérifications dans un pipeline d'intégration continue, pour qu'elles soient rejouées à chaque modification.
 
-## 9. Références
+## 11. Références
 
 - SWC Registry : SWC-105, SWC-106, SWC-107, SWC-115 — https://swcregistry.io
 - OWASP Smart Contract Top 10 — https://owasp.org/www-project-smart-contract-top-10/
 - Documentation Solidity, « Security Considerations » — https://docs.soliditylang.org/en/latest/security-considerations.html
+- Slither — https://github.com/crytic/slither
+- Slither, liste des détecteurs — https://github.com/crytic/slither/wiki/Detector-Documentation
 - OpenZeppelin Contracts — https://docs.openzeppelin.com/contracts

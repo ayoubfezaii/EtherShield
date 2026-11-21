@@ -1,5 +1,7 @@
 # EtherShield — Laboratoire de sécurité des smart contracts Ethereum
 
+[![Pipeline](https://github.com/ayoubfezaii/diploma-verification-blockchain/actions/workflows/pipeline.yml/badge.svg)](https://github.com/ayoubfezaii/diploma-verification-blockchain/actions/workflows/pipeline.yml)
+
 Projet du module Blockchain (TEK-UP, ING-4-SSIR).
 
 EtherShield est un laboratoire pédagogique qui reproduit trois vulnérabilités classiques des smart contracts Solidity. Pour chacune, il fournit le contrat vulnérable, le contrat corrigé et des tests Hardhat qui démontrent la faille puis vérifient que la correction tient.
@@ -18,7 +20,7 @@ L'explication détaillée de chaque faille (mécanisme, impact, correction) se t
 
 ## Structure du projet
 
-```
+```text
 contracts/
   vulnerable/   contrats contenant volontairement une faille
   fixed/        versions corrigées
@@ -27,14 +29,19 @@ test/
   01-reentrance.test.js
   02-controle-acces.test.js
   03-tx-origin.test.js
+scripts/
+  deploy.js     déploiement des contrats sur un nœud Hardhat local
 docs/
-  rapport.md    rapport détaillé
+  rapport.md    rapport détaillé (dont l'audit Slither)
+  demo.md       script de la démonstration de 10 minutes
+.github/workflows/
+  pipeline.yml  intégration continue : tests, rapport de gaz, Slither
 gas-report.txt  rapport de gaz, régénéré à chaque exécution des tests
 ```
 
 ## Prérequis
 
-- Node.js 18 ou plus récent
+- Node.js 20 ou plus récent
 - npm
 
 ## Installation
@@ -93,6 +100,53 @@ Résultat attendu : 14 tests réussis.
   14 passing
 ```
 
+## Nœud local : démarrer, déployer, tester
+
+Par défaut, `npx hardhat test` utilise une blockchain temporaire en mémoire. Pour travailler sur un nœud local persistant (utile pour la démonstration, car chaque transaction s'affiche en direct), utiliser deux terminaux.
+
+**1. Démarrer le nœud** (terminal 1, à laisser ouvert) :
+
+```bash
+npx hardhat node
+```
+
+Le nœud écoute sur `http://127.0.0.1:8545` et fournit 20 comptes de test avec 10 000 ETH fictifs chacun. Il s'arrête avec `Ctrl+C`, et tout son état est alors perdu.
+
+**2. Déployer les contrats** (terminal 2) :
+
+```bash
+npx hardhat run scripts/deploy.js --network localhost
+```
+
+Le script déploie les 3 contrats vulnérables et les 3 contrats corrigés, puis affiche leurs adresses. Il refuse de s'exécuter sur un autre réseau que le réseau Hardhat local (chainId 31337).
+
+**3. Lancer les tests sur ce nœud** (terminal 2) :
+
+```bash
+npx hardhat test --network localhost                   # tous les tests
+npx hardhat test --network localhost --grep FAILLE     # seulement les attaques sur les versions vulnérables
+npx hardhat test --network localhost --grep CORRECTION # seulement les attaques bloquées par les correctifs
+```
+
+Les tests déploient leurs propres contrats : ils ne dépendent pas de l'étape 2.
+
+Remarque : un lancement avec `--grep` réécrit `gas-report.txt` avec un rapport partiel. Relancer `npx hardhat test` sans option pour retrouver le rapport complet.
+
+## Intégration continue
+
+Le workflow [.github/workflows/pipeline.yml](.github/workflows/pipeline.yml) s'exécute à chaque push (et peut être relancé à la main depuis l'onglet Actions). Il comporte deux jobs :
+
+| Job | Étapes | Artefact produit |
+|---|---|---|
+| Compilation et tests | `npm ci`, `npx hardhat compile`, `npx hardhat test` avec le rapport de gaz | `rapport-gaz` (`gas-report.txt`) |
+| Audit Slither | analyse statique avec `crytic/slither-action` | `rapport-slither` (`slither-report.md`) |
+
+Les deux rapports sont aussi affichés dans le résumé de chaque exécution. Slither est configuré pour ne pas faire échouer le pipeline (`fail-on: none`) : les contrats vulnérables doivent produire des alertes, c'est le but du laboratoire. Les résultats sont analysés dans la section « Audit Slither » de [docs/rapport.md](docs/rapport.md).
+
+## Démonstration
+
+Le déroulé de la démonstration de 10 minutes se trouve dans [docs/demo.md](docs/demo.md).
+
 ## Comment lire les tests
 
 - Un test préfixé `FAILLE` réussit lorsque l'attaque **fonctionne** sur le contrat vulnérable : il prouve que la faille existe.
@@ -137,3 +191,4 @@ L'analyse complète se trouve dans la section « Analyse du gaz » de [docs/rapp
 
 - Hardhat 2 avec `@nomicfoundation/hardhat-toolbox` (ethers v6, Mocha, Chai)
 - Solidity 0.8.24
+- GitHub Actions et Slither (Trail of Bits) pour l'intégration continue et l'audit statique
