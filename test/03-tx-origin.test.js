@@ -86,5 +86,20 @@ describe("3 - Authentification par tx.origin", function () {
         DIX_ETHERS
       );
     });
+
+    // Durcissement issu de l'audit Slither (missing-zero-check) : un envoi vers
+    // l'adresse zero detruirait les ethers, il doit donc etre refuse.
+    it("refuse l'adresse zero comme destinataire", async function () {
+      const { portefeuille, proprietaire } = await loadFixture(fixture);
+
+      await expect(
+        portefeuille.connect(proprietaire).transferer(ethers.ZeroAddress, ethers.parseEther("1"))
+      ).to.be.revertedWith("Adresse zero interdite");
+
+      // Aucun ether n'a quitte le portefeuille.
+      expect(await ethers.provider.getBalance(await portefeuille.getAddress())).to.equal(
+        DIX_ETHERS
+      );
+    });
   });
 });

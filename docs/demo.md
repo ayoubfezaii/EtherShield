@@ -4,7 +4,7 @@ Démonstration en direct du laboratoire : une faille exploitée, sa correction, 
 
 ## Avant la démonstration (à préparer la veille)
 
-- [ ] `npm install` fait, et `npx hardhat test` affiche **14 passing**.
+- [ ] `npm install` fait, et `npx hardhat test` affiche **15 passing**.
 - [ ] La dernière exécution du workflow **Pipeline** est verte sur GitHub (onglet Actions).
 - [ ] Le rapport Slither a été téléchargé (artefact `rapport-slither`), au cas où il n'y aurait pas d'internet.
 - [ ] Deux terminaux ouverts à la racine du projet, police agrandie.
@@ -100,11 +100,11 @@ Terminal 2 :
 npx hardhat test
 ```
 
-À montrer : **14 passing**. Puis ouvrir `gas-report.txt`.
+À montrer : **15 passing**. Puis ouvrir `gas-report.txt`.
 
 À dire :
 
-> La correction a un coût : `retirer()` passe de 30 299 à 46 152 gaz à cause du verrou. Avec 10 gwei de frais de base et 2 gwei de pourboire, cela fait environ 0,00019 ETH de plus par retrait, contre 5 ETH volés sans la correction. Pour `tx.origin`, la correction est gratuite.
+> La correction a un coût : `retirer()` passe de 30 299 à 46 152 gaz à cause du verrou. Avec 10 gwei de frais de base et 2 gwei de pourboire, cela fait environ 0,00019 ETH de plus par retrait, contre 5 ETH volés sans la correction. Pour `tx.origin`, la version corrigée est même moins chère à chaque transfert, grâce au propriétaire `immutable`.
 
 ### 8:00 – 9:30 · Résultats Slither dans GitHub Actions (1 min 30)
 

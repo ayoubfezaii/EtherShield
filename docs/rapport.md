@@ -34,7 +34,7 @@ Démarche suivie pour chaque vulnérabilité :
 |---|---|---|---|---|---|---|
 | 1 | Réentrance | SWC-107 | Critique | 5 ETH des clients volés avec 1 ETH de mise | Patron Checks-Effects-Interactions et verrou anti-réentrance | 4/4 tests réussis |
 | 2 | Contrôle d'accès manquant | SWC-105 / SWC-106 | Critique | Prise de contrôle du coffre et vol de ses 10 ETH | Modificateur `seulProprietaire` sur chaque fonction sensible | 5/5 tests réussis |
-| 3 | Authentification par `tx.origin` | SWC-115 | Élevée | 10 ETH du portefeuille volés par hameçonnage | Authentification par `msg.sender` | 5/5 tests réussis |
+| 3 | Authentification par `tx.origin` | SWC-115 | Élevée | 10 ETH du portefeuille volés par hameçonnage | Authentification par `msg.sender` | 6/6 tests réussis |
 
 Échelle de sévérité utilisée :
 
@@ -225,6 +225,8 @@ function retirerTout() external seulProprietaire { ... }
 
 Le refus de l'adresse zéro évite une erreur de manipulation qui bloquerait les fonds pour toujours. La fonction `deposer()` reste volontairement ouverte à tous.
 
+Après l'audit Slither, `retirerTout()` émet son événement `RetraitTotal` **avant** l'envoi des ethers, et non plus après (section 7.5).
+
 ### 5.7 Résultat de validation
 
 | Test | Résultat |
@@ -322,6 +324,20 @@ require(msg.sender == proprietaire, "Pas le proprietaire");
 
 Dans le scénario d'attaque, `msg.sender` vaut l'adresse du contrat piège : l'appel est rejeté. Règle générale : ne jamais utiliser `tx.origin` pour une décision d'autorisation.
 
+Après l'audit Slither, trois durcissements ont été ajoutés (section 7.5) :
+
+```solidity
+address public immutable proprietaire;   // fixé au déploiement, non modifiable
+
+function transferer(address payable destinataire, uint256 montant) external {
+    require(msg.sender == proprietaire, "Pas le proprietaire");
+    require(destinataire != address(0), "Adresse zero interdite");  // ethers non perdus
+    emit Transfert(destinataire, montant);                         // événement avant l'envoi
+    (bool ok, ) = destinataire.call{value: montant}("");
+    require(ok, "Echec envoi");
+}
+```
+
 ### 6.7 Résultat de validation
 
 | Test | Résultat |
@@ -331,8 +347,9 @@ Dans le scénario d'attaque, `msg.sender` vaut l'adresse du contrat piège : l'a
 | `PortefeuilleVulnerable > FAILLE : le portefeuille est vide si le proprietaire appelle le contrat piege` | Réussi : l'attaque fonctionne, la faille est démontrée. |
 | `PortefeuilleSecurise > fonctionne normalement quand le proprietaire appelle directement` | Réussi : la correction ne casse pas l'usage légitime. |
 | `PortefeuilleSecurise > CORRECTION : le meme hameconnage echoue et les fonds restent intacts` | Réussi : appel rejeté avec `Pas le proprietaire`, les 10 ETH restent dans le portefeuille. |
+| `PortefeuilleSecurise > refuse l'adresse zero comme destinataire` | Réussi : appel rejeté avec `Adresse zero interdite`, les 10 ETH restent dans le portefeuille. |
 
-Conclusion : la faille est démontrée sur la version vulnérable et corrigée sur la version sécurisée, sans aucun surcoût en gaz (section 9).
+Conclusion : la faille est démontrée sur la version vulnérable et corrigée sur la version sécurisée. Grâce au propriétaire `immutable`, un transfert coûte même moins de gaz qu'avant la correction (section 9).
 
 ### 6.8 Limites résiduelles
 
@@ -398,6 +415,20 @@ _À compléter après lecture des résultats. Questions à traiter :_
 - _Les contrats corrigés font-ils encore l'objet d'alertes ? Sont-elles de vrais problèmes ou des faux positifs ?_
 - _Qu'apportent les tests que Slither n'apporte pas, et inversement ?_
 
+### 7.5 Durcissements appliqués après l'audit
+
+À la suite du rapport Slither, les contrats corrigés ont été durcis. Les contrats vulnérables et les contrats d'attaque n'ont pas été modifiés : ils doivent rester vulnérables pour la démonstration.
+
+| Alerte Slither | Contrat | Modification | Raison |
+|---|---|---|---|
+| `missing-zero-check` (ID-6) | `PortefeuilleSecurise.transferer()` | Refus de l'adresse zéro comme destinataire (`Adresse zero interdite`) | Des ethers envoyés à l'adresse zéro sont perdus pour toujours. |
+| `reentrancy-events` (ID-9, ID-11) | `PortefeuilleSecurise.transferer()`, `CoffreSecurise.retirerTout()` | Événement émis avant l'envoi des ethers | Respect strict de l'ordre Checks-Effects-Interactions : aucun code (même un événement) après l'appel externe. Si l'envoi échoue, la transaction entière est annulée, événement compris. |
+| `immutable-states` (ID-24) | `PortefeuilleSecurise.proprietaire` | Variable déclarée `immutable` | Le propriétaire n'est jamais modifié après le déploiement. `immutable` garantit qu'il ne pourra pas l'être et rend sa lecture moins chère. |
+
+Validation : nouveau test `PortefeuilleSecurise > refuse l'adresse zero comme destinataire`, et l'ensemble des tests existants réussit toujours (15/15).
+
+Les numéros d'alerte (ID) sont ceux du rapport Slither d'origine ; ils changent d'une exécution à l'autre. Pour vérifier que ces alertes ont disparu, relancer le pipeline et comparer le nouveau rapport avec l'ancien.
+
 ## 8. Exécution
 
 ### 8.1 Tests
@@ -417,13 +448,13 @@ npx hardhat test test/02-controle-acces.test.js
 npx hardhat test test/03-tx-origin.test.js
 ```
 
-Résultat obtenu : 14 tests réussis sur 14.
+Résultat obtenu : 15 tests réussis sur 15.
 
 | Fichier de test | Tests |
 |---|---|
 | `01-reentrance.test.js` | 4 |
 | `02-controle-acces.test.js` | 5 |
-| `03-tx-origin.test.js` | 5 |
+| `03-tx-origin.test.js` | 6 |
 
 Convention de nommage : un test `FAILLE` réussit quand l'attaque fonctionne sur le contrat vulnérable, un test `CORRECTION` réussit quand la même attaque échoue sur le contrat corrigé.
 
@@ -462,8 +493,10 @@ Conditions de mesure : Solidity 0.8.24, optimiseur désactivé, réseau local Ha
 | | `deposer()` | 22 757 | 22 757 | 0 |
 | | `changerProprietaire()` | 28 676 | 28 866 | +190 (+0,7 %) |
 | | `retirerTout()` | 32 368 | 32 368 | 0 |
-| 3. `tx.origin` | Déploiement du portefeuille | 345 024 | 345 024 | 0 |
-| | `transferer()` | 35 580 | 35 580 | 0 |
+| 3. `tx.origin` | Déploiement du portefeuille | 345 024 | 369 148 | +24 124 (+7,0 %) |
+| | `transferer()` | 35 580 | 33 482 | −2 098 (−5,9 %) |
+
+Ces valeurs tiennent compte des durcissements appliqués après l'audit Slither (section 7.5). Ils n'ont changé le gaz que du portefeuille : déplacer l'événement de `CoffreSecurise.retirerTout()` avant l'envoi ne change pas son coût.
 
 À titre d'information, le rapport mesure aussi les contrats d'attaque :
 
@@ -494,11 +527,13 @@ Le surcoût est justifié : environ 16 000 gaz par retrait, contre la perte de l
 
 Le surcoût est justifié sans hésitation : 190 gaz par appel et un déploiement un peu plus cher, payé une seule fois, contre la perte du contrat et de ses fonds.
 
-**`tx.origin` : la correction ne coûte rien.**
+**`tx.origin` : la correction rend les transferts moins chers.**
 
-- Le déploiement et `transferer()` coûtent exactement le même gaz dans les deux versions. Lire `tx.origin` ou `msg.sender` coûte le même prix (2 gaz chacun), et le reste du code est identique.
+- Remplacer `tx.origin` par `msg.sender` ne coûte rien : les deux se lisent au même prix (2 gaz chacun).
+- `transferer()` coûte 2 098 gaz de moins (−5,9 %). Le propriétaire étant `immutable`, sa valeur est inscrite directement dans le code du contrat : plus besoin de la lire dans le stockage, une lecture qui coûte 2 100 gaz. Cette économie dépasse largement le coût de la nouvelle vérification de l'adresse zéro.
+- Le déploiement coûte 7,0 % de plus, car le contrat contient plus de code (la vérification de l'adresse zéro et son message d'erreur). Ce surcoût est payé une seule fois.
 
-C'est le cas le plus net : la sécurité est gratuite, il n'y a aucune raison de conserver `tx.origin`.
+C'est le cas le plus net : la version corrigée est plus sûre et moins chère à chaque utilisation. Il n'y a aucune raison de conserver `tx.origin`.
 
 ### 9.4 Exemple de conversion du gaz en ETH
 

@@ -40,10 +40,17 @@ contract CoffreSecurise {
     }
 
     /// @notice Envoie tout le contenu du coffre au proprietaire.
+    /// @dev Durcissement issu de l'audit Slither (reentrancy-events) : l'evenement
+    ///      est emis AVANT l'appel externe (ordre Checks-Effects-Interactions).
+    ///      Si l'envoi echoue, toute la transaction est annulee, evenement compris.
     function retirerTout() external seulProprietaire {
         uint256 montant = address(this).balance;
+
+        // Effet : journalisation du retrait
+        emit RetraitTotal(proprietaire, montant);
+
+        // Interaction : envoi des ethers en dernier
         (bool ok, ) = proprietaire.call{value: montant}("");
         require(ok, "Echec envoi");
-        emit RetraitTotal(proprietaire, montant);
     }
 }

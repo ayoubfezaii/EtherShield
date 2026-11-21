@@ -68,7 +68,7 @@ npx hardhat test test/03-tx-origin.test.js
 
 Hardhat compile les contrats, démarre une blockchain locale en mémoire, exécute les tests puis l'arrête. Rien n'est déployé ailleurs.
 
-Résultat attendu : 14 tests réussis.
+Résultat attendu : 15 tests réussis.
 
 ```
   1 - Reentrance
@@ -96,8 +96,9 @@ Résultat attendu : 14 tests réussis.
     PortefeuilleSecurise
       √ fonctionne normalement quand le proprietaire appelle directement
       √ CORRECTION : le meme hameconnage echoue et les fonds restent intacts
+      √ refuse l'adresse zero comme destinataire
 
-  14 passing
+  15 passing
 ```
 
 ## Nœud local : démarrer, déployer, tester
@@ -168,14 +169,14 @@ Mesures : Solidity 0.8.24, optimiseur désactivé, réseau local Hardhat.
 | | `deposer()` | 22 757 | 22 757 | 0 |
 | | `changerProprietaire()` | 28 676 | 28 866 | +190 (+0,7 %) |
 | | `retirerTout()` | 32 368 | 32 368 | 0 |
-| 3. `tx.origin` | Déploiement du portefeuille | 345 024 | 345 024 | 0 |
-| | `transferer()` | 35 580 | 35 580 | 0 |
+| 3. `tx.origin` | Déploiement du portefeuille | 345 024 | 369 148 | +24 124 (+7,0 %) |
+| | `transferer()` | 35 580 | 33 482 | −2 098 (−5,9 %) |
 
 Pourquoi ces écarts :
 
 - **Réentrance : plus cher.** Le verrou anti-réentrance écrit deux fois dans le stockage du contrat à chaque retrait, et l'écriture dans le stockage est l'opération la plus chère de l'EVM. Le contrat contient aussi plus de code, donc son déploiement coûte plus. Le surcoût est justifié : environ 16 000 gaz par retrait, contre le vol de tous les fonds.
 - **Contrôle d'accès : presque identique.** La correction ajoute deux vérifications simples (190 gaz) et un peu de code au déploiement. Le surcoût est négligeable par rapport à la perte du contrat.
-- **`tx.origin` : identique.** Lire `msg.sender` coûte le même prix que lire `tx.origin`. La correction est gratuite.
+- **`tx.origin` : moins cher à l'usage.** Lire `msg.sender` coûte le même prix que lire `tx.origin`. Le propriétaire déclaré `immutable` (ajouté après l'audit Slither) évite une lecture en stockage : chaque transfert coûte 2 098 gaz de moins. Seul le déploiement coûte un peu plus, à cause du code ajouté.
 
 Exemple de conversion en ETH, avec la formule du cours `frais = gaz utilisé × (frais de base + pourboire)`, un frais de base de 10 gwei et un pourboire de 2 gwei, pour un retrait sur la banque corrigée (46 152 gaz) :
 
