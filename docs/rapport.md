@@ -359,75 +359,40 @@ Conclusion : la faille est démontrée sur la version vulnérable et corrigée s
 
 ## 7. Audit Slither
 
-### 7.1 Méthode
 
-[Slither](https://github.com/crytic/slither) est un outil d'analyse statique pour Solidity, développé par Trail of Bits. Il examine le code source sans l'exécuter et signale les motifs dangereux connus (« détecteurs »).
 
-Slither est lancé automatiquement à chaque push par le pipeline GitHub Actions (`.github/workflows/pipeline.yml`, job « Audit Slither »), avec l'action officielle `crytic/slither-action`. Il analyse tous les contrats du dossier `contracts/`.
+### Évolution
+| Analyse | Commit | Findings |
+|---|---|---|
+| Analyse initiale | 9acd5dc | 25 |
+| Après corrections des contrats sécurisés | c8a3c59 | 21 |
 
-Le pipeline est configuré avec `fail-on: none` : il ne doit pas échouer à cause des failles, puisque les contrats de `contracts/vulnerable/` sont volontairement vulnérables. Le but est de documenter ce que l'outil détecte.
+Les 4 findings supprimés concernaient les contrats corrigés : adresse zéro non vérifiée
+(PortefeuilleSecurise), événements émis après l'appel externe (PortefeuilleSecurise,
+CoffreSecurise) et variable `proprietaire` rendue immutable (PortefeuilleSecurise).
 
-Pour récupérer les résultats :
-
-1. ouvrir l'onglet **Actions** du dépôt GitHub ;
-2. ouvrir la dernière exécution du workflow **Pipeline** ;
-3. lire le rapport dans le résumé de l'exécution (section « Audit Slither »), ou télécharger l'artefact **rapport-slither** (fichier `slither-report.md`).
-
-### 7.2 Résultats attendus
-
-Le tableau ci-dessous indique ce que l'on s'attend à voir, d'après les détecteurs documentés de Slither. Il doit être confronté aux résultats réels (section 7.3).
-
-| Contrat | Fonction | Détecteur attendu | Lien avec le laboratoire |
-|---|---|---|---|
-| `BanqueVulnerable` | `retirer()` | `reentrancy-eth` (sévérité haute) | Faille n°1 : écriture d'état après un envoi d'ethers. |
-| `PortefeuilleVulnerable` | `transferer()` | `tx-origin` (sévérité moyenne) | Faille n°3 : autorisation par `tx.origin`. |
-| `CoffreVulnerable` | `changerProprietaire()` | `missing-zero-check` (sévérité faible) | Signale seulement l'absence de vérification de l'adresse zéro, pas le contrôle d'accès manquant. |
-| `BanqueSecurisee`, `CoffreSecurise` | `retirer()`, `retirerTout()` | possiblement `reentrancy-events` (sévérité faible) | Événement émis après l'envoi d'ethers. Sans danger ici grâce au CEI et au verrou : faux positif probable. |
-| Tous | fonctions utilisant `call` | `low-level-calls` (informatif) | Usage volontaire de `call` pour envoyer des ethers. |
-| `AttaquantReentrance` | `receive()`, `attaquer()` | détecteurs de réentrance | Contrat d'attaque : comportement voulu. |
-
-Point important : Slither n'a pas de détecteur capable de dire qu'une fonction « aurait dû » être réservée au propriétaire. La faille n°2 risque donc de ne pas être signalée en tant que telle. C'est une limite connue de l'analyse statique face aux erreurs de logique métier.
-
-### 7.3 Résultats obtenus
-
-Date de l'exécution : _à compléter_
-Lien vers l'exécution GitHub Actions : _à compléter_
-Version de Slither : _à compléter_
-
-Résumé des résultats :
-
-| Contrat | Fonction | Détecteur | Sévérité Slither | Vrai positif / faux positif | Faille du laboratoire |
+### Classification des 21 findings restants
+| ID | Détecteur | Sévérité | Contrat | Verdict | Justification |
 |---|---|---|---|---|---|
-| _à compléter_ | | | | | |
+| 1 | reentrancy-eth | Haute | BanqueVulnerable | Confirmé (volontaire) | Envoi d'ETH avant la mise à zéro du solde : réentrance démontrée par les tests. |
+| 2 | tx-origin | Moyenne | PortefeuilleVulnerable | Confirmé (volontaire) | Authentification par tx.origin, contournable via un contrat intermédiaire. |
+| 0 | arbitrary-send-eth | Haute | PortefeuilleVulnerable | Confirmé (volontaire) | Conséquence de la faille tx.origin. |
+| 4, 5 | missing-zero-check | Faible | Contrats vulnérables | Confirmé, secondaire | Vrai, mais mineur à côté des failles principales. |
+| 6, 7, 8 | reentrancy-events | Faible | Contrats vulnérables | Confirmé, secondaire | Événement émis après un appel externe. |
+| 20 | immutable-states | Optimisation | PortefeuilleVulnerable | Confirmé, non corrigé | Laissé tel quel : contrat volontairement vulnérable. |
+| 9-15 | low-level-calls | Informatif | Tous | Faux positif | `.call` est la méthode recommandée pour envoyer de l'ETH. |
+| 16-19 | missing-inheritance | Informatif | Banques, portefeuilles | Faux positif | Ressemblance avec une interface déclarée dans un contrat d'attaque. |
+| 3, 14 | divers | Faible / Informatif | Contrats d'attaque | Hors périmètre | Outils de laboratoire, pas du code à protéger. |
 
-Sortie brute de Slither (coller ici le contenu de `slither-report.md`) :
+### Validation des corrections
+Les contrats corrigés (BanqueSecurisee, PortefeuilleSecurise, CoffreSecurise) ne présentent
+plus que des findings informatifs identifiés comme faux positifs. Aucun finding de
+sévérité Haute, Moyenne ou Faible.
 
-```text
-À compléter
-```
-
-### 7.4 Analyse
-
-_À compléter après lecture des résultats. Questions à traiter :_
-
-- _Slither détecte-t-il la réentrance de `BanqueVulnerable` ? et l'usage de `tx.origin` dans `PortefeuilleVulnerable` ?_
-- _Le contrôle d'accès manquant de `CoffreVulnerable` est-il signalé ? Sinon, pourquoi ?_
-- _Les contrats corrigés font-ils encore l'objet d'alertes ? Sont-elles de vrais problèmes ou des faux positifs ?_
-- _Qu'apportent les tests que Slither n'apporte pas, et inversement ?_
-
-### 7.5 Durcissements appliqués après l'audit
-
-À la suite du rapport Slither, les contrats corrigés ont été durcis. Les contrats vulnérables et les contrats d'attaque n'ont pas été modifiés : ils doivent rester vulnérables pour la démonstration.
-
-| Alerte Slither | Contrat | Modification | Raison |
-|---|---|---|---|
-| `missing-zero-check` (ID-6) | `PortefeuilleSecurise.transferer()` | Refus de l'adresse zéro comme destinataire (`Adresse zero interdite`) | Des ethers envoyés à l'adresse zéro sont perdus pour toujours. |
-| `reentrancy-events` (ID-9, ID-11) | `PortefeuilleSecurise.transferer()`, `CoffreSecurise.retirerTout()` | Événement émis avant l'envoi des ethers | Respect strict de l'ordre Checks-Effects-Interactions : aucun code (même un événement) après l'appel externe. Si l'envoi échoue, la transaction entière est annulée, événement compris. |
-| `immutable-states` (ID-24) | `PortefeuilleSecurise.proprietaire` | Variable déclarée `immutable` | Le propriétaire n'est jamais modifié après le déploiement. `immutable` garantit qu'il ne pourra pas l'être et rend sa lecture moins chère. |
-
-Validation : nouveau test `PortefeuilleSecurise > refuse l'adresse zero comme destinataire`, et l'ensemble des tests existants réussit toujours (15/15).
-
-Les numéros d'alerte (ID) sont ceux du rapport Slither d'origine ; ils changent d'une exécution à l'autre. Pour vérifier que ces alertes ont disparu, relancer le pipeline et comparer le nouveau rapport avec l'ancien.
+### Limite de l'analyse statique
+Slither n'a pas détecté la faille de contrôle d'accès de CoffreVulnerable
+(n'importe qui peut se nommer propriétaire). Seuls les tests automatisés la mettent
+en évidence : l'analyse statique ne remplace pas les tests.
 
 ## 8. Exécution
 
