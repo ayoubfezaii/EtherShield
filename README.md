@@ -4,17 +4,26 @@
 
 Projet du module Blockchain (TEK-UP, ING-4-SSIR).
 
-EtherShield est un laboratoire pédagogique qui reproduit trois vulnérabilités classiques des smart contracts Solidity. Pour chacune, il fournit le contrat vulnérable, le contrat corrigé et des tests Hardhat qui démontrent la faille puis vérifient que la correction tient.
+EtherShield est un laboratoire pédagogique qui reproduit six vulnérabilités classiques des smart contracts Solidity. Pour chacune, il fournit le contrat vulnérable, le contrat corrigé et des tests Hardhat qui démontrent la faille puis vérifient que la correction tient.
 
 > **Avertissement.** Les contrats des dossiers `contracts/vulnerable` et `contracts/attackers` sont volontairement dangereux. Ils ne doivent être exécutés que sur le réseau local Hardhat, avec ses comptes de test. Aucun fonds réel ni réseau public n'est utilisé.
 
-## Les trois vulnérabilités
+## Les six vulnérabilités
 
 | # | Vulnérabilité | Référence | Sévérité | Contrat vulnérable | Contrat corrigé | Contrat d'attaque |
 |---|---|---|---|---|---|---|
 | 1 | Réentrance | SWC-107 | Critique | `BanqueVulnerable` | `BanqueSecurisee` | `AttaquantReentrance` |
 | 2 | Contrôle d'accès manquant | SWC-105 / SWC-106 | Critique | `CoffreVulnerable` | `CoffreSecurise` | aucun (un simple compte suffit) |
 | 3 | Authentification par `tx.origin` | SWC-115 | Élevée | `PortefeuilleVulnerable` | `PortefeuilleSecurise` | `AttaquantPhishing` |
+| 4 | Rejeu de signature | SWC-121 | Élevée | `TresorerieVulnerable` | `TresorerieSecurisee` | aucun (la signature suffit) |
+| 5 | Front-running (ordre des transactions) | SWC-114 | Moyenne | `QuizVulnerable` | `QuizSecurise` | aucun (un compte qui copie la transaction) |
+| 6 | Déni de service par appel externe en échec | SWC-113 | Élevée | `EnchereVulnerable` | `EnchereSecurisee` | `AttaquantBlocage` |
+
+En une phrase chacune, les trois dernières :
+
+- **Rejeu de signature** : la trésorerie vérifie la signature du propriétaire mais ne retient pas qu'elle a déjà servi ; le message signé ne contient ni l'adresse du contrat ni le chainId. Une autorisation de 1 ETH peut donc être rejouée jusqu'à vider la trésorerie, ou sur une autre trésorerie. Correction : nonce, échéance et domaine EIP-712 (`EIP712`, `ECDSA` et `Nonces` d'OpenZeppelin).
+- **Front-running** : le premier qui envoie la bonne réponse au quiz gagne, mais la réponse est lisible dans la transaction en attente. Un copieur la renvoie avec un pourboire plus élevé et passe devant. Correction : schéma engagement-révélation (commit-reveal) lié à l'adresse du joueur.
+- **Déni de service** : l'enchère rembourse l'ancien meneur et exige que ce remboursement réussisse. Un contrat qui refuse les ethers devient meneur et plus personne ne peut surenchérir. Correction : remboursements « pull », chacun retire ses propres fonds (`ReentrancyGuard` d'OpenZeppelin).
 
 L'explication détaillée de chaque faille (mécanisme, impact, correction) se trouve dans [docs/rapport.md](docs/rapport.md).
 
@@ -29,6 +38,9 @@ test/
   01-reentrance.test.js
   02-controle-acces.test.js
   03-tx-origin.test.js
+  04-rejeu-signature.test.js
+  05-front-running.test.js
+  06-deni-de-service.test.js
 scripts/
   deploy.js     déploiement des contrats sur un nœud Hardhat local
 docs/
@@ -50,6 +62,8 @@ gas-report.txt  rapport de gaz, régénéré à chaque exécution des tests
 npm install
 ```
 
+Cette commande installe aussi `@openzeppelin/contracts`, figé en version 5.4.0. Les versions 5.5 et suivantes utilisent l'instruction `mcopy` (mise à jour Cancun), que le compilateur Solidity 0.8.24 refuse avec la cible EVM par défaut du projet.
+
 ## Lancer les tests
 
 Tous les tests :
@@ -64,11 +78,16 @@ Une seule vulnérabilité :
 npx hardhat test test/01-reentrance.test.js
 npx hardhat test test/02-controle-acces.test.js
 npx hardhat test test/03-tx-origin.test.js
+npx hardhat test test/04-rejeu-signature.test.js
+npx hardhat test test/05-front-running.test.js
+npx hardhat test test/06-deni-de-service.test.js
 ```
 
 Hardhat compile les contrats, démarre une blockchain locale en mémoire, exécute les tests puis l'arrête. Rien n'est déployé ailleurs.
 
-Résultat attendu : 15 tests réussis.
+Les tests de front-running désactivent temporairement le minage automatique (`evm_setAutomine`) pour laisser des transactions en attente, puis le réactivent après chaque test.
+
+Résultat attendu : 37 tests réussis.
 
 ```
   1 - Reentrance
@@ -98,7 +117,41 @@ Résultat attendu : 15 tests réussis.
       √ CORRECTION : le meme hameconnage echoue et les fonds restent intacts
       √ refuse l'adresse zero comme destinataire
 
-  15 passing
+  4 - Rejeu de signature
+    TresorerieVulnerable
+      √ fonctionne normalement pour un paiement autorise
+      √ FAILLE : la meme signature est rejouee jusqu'a vider la tresorerie
+      √ FAILLE : la signature est rejouee sur une autre instance du contrat
+      √ FAILLE : une signature ancienne n'expire jamais
+      √ refuse une signature d'un autre signataire
+    TresorerieSecurisee
+      √ fonctionne normalement : paiements successifs avec des nonces croissants
+      √ CORRECTION : la meme signature ne peut pas etre rejouee
+      √ CORRECTION : la signature est refusee par une autre instance du contrat
+      √ CORRECTION : une signature expiree est refusee
+      √ CORRECTION : refuse une signature d'un autre signataire
+      √ refuse une signature dont le montant a ete modifie
+
+  5 - Front-running (ordre des transactions)
+    QuizVulnerable
+      √ fonctionne normalement pour un joueur honnete
+      √ FAILLE : un copieur lit la reponse en attente et passe devant le joueur honnete
+    QuizSecurise
+      √ fonctionne normalement : engagement puis revelation apres le delai
+      √ refuse une mauvaise reponse et un engagement incoherent
+      √ CORRECTION : copier les transactions en attente ne permet pas de gagner
+      √ CORRECTION : s'engager apres avoir lu la reponse est trop tard
+
+  6 - Deni de service (appel externe en echec)
+    EnchereVulnerable
+      √ fonctionne normalement : l'ancien meneur est rembourse
+      √ FAILLE : un contrat qui refuse les ethers bloque definitivement l'enchere
+    EnchereSecurisee
+      √ fonctionne normalement : offres successives et retrait des remboursements
+      √ CORRECTION : le contrat bloqueur ne peut plus empecher les nouvelles offres
+      √ CORRECTION : les encherisseurs depasses retirent leurs fonds malgre le bloqueur
+
+  37 passing
 ```
 
 ## Nœud local : démarrer, déployer, tester
@@ -119,7 +172,7 @@ Le nœud écoute sur `http://127.0.0.1:8545` et fournit 20 comptes de test avec 
 npx hardhat run scripts/deploy.js --network localhost
 ```
 
-Le script déploie les 3 contrats vulnérables et les 3 contrats corrigés, puis affiche leurs adresses. Il refuse de s'exécuter sur un autre réseau que le réseau Hardhat local (chainId 31337).
+Le script déploie les 6 contrats vulnérables et les 6 contrats corrigés, puis affiche leurs adresses. Les deux quiz sont créés avec la réponse « ethereum » et une récompense fictive de 1 ETH. Il refuse de s'exécuter sur un autre réseau que le réseau Hardhat local (chainId 31337).
 
 **3. Lancer les tests sur ce nœud** (terminal 2) :
 
@@ -171,12 +224,24 @@ Mesures : Solidity 0.8.24, optimiseur désactivé, réseau local Hardhat.
 | | `retirerTout()` | 32 368 | 32 368 | 0 |
 | 3. `tx.origin` | Déploiement du portefeuille | 345 024 | 369 148 | +24 124 (+7,0 %) |
 | | `transferer()` | 35 580 | 33 482 | −2 098 (−5,9 %) |
+| 4. Rejeu de signature | Déploiement de la trésorerie | 688 144 | 1 320 017 | +631 873 (+91,8 %) |
+| | `executerPaiement()`, 1er paiement | 40 355 | 63 731 | +23 376 (+57,9 %) |
+| | `executerPaiement()`, paiements suivants | 40 355 | 46 643 | +6 288 (+15,6 %) |
+| 5. Front-running | Déploiement du quiz | 433 179 | 855 150 | +421 971 (+97,4 %) |
+| | Gagner : `repondre()` / `engager()` + `reveler()` | 53 435 | 70 121 + 55 949 = 126 070 | +72 635 (+135,9 %) |
+| 6. Déni de service | Déploiement de l'enchère | 308 787 | 529 033 | +220 246 (+71,3 %) |
+| | `encherir()`, première offre | 67 355 | 67 273 | −82 (−0,1 %) |
+| | `encherir()`, surenchère | 42 767 | 55 714 | +12 947 (+30,3 %) |
+| | `retirerRemboursement()` (version corrigée seulement) | — | 32 742 | — |
 
 Pourquoi ces écarts :
 
 - **Réentrance : plus cher.** Le verrou anti-réentrance écrit deux fois dans le stockage du contrat à chaque retrait, et l'écriture dans le stockage est l'opération la plus chère de l'EVM. Le contrat contient aussi plus de code, donc son déploiement coûte plus. Le surcoût est justifié : environ 16 000 gaz par retrait, contre le vol de tous les fonds.
 - **Contrôle d'accès : presque identique.** La correction ajoute deux vérifications simples (190 gaz) et un peu de code au déploiement. Le surcoût est négligeable par rapport à la perte du contrat.
 - **`tx.origin` : moins cher à l'usage.** Lire `msg.sender` coûte le même prix que lire `tx.origin`. Le propriétaire déclaré `immutable` (ajouté après l'audit Slither) évite une lecture en stockage : chaque transfert coûte 2 098 gaz de moins. Seul le déploiement coûte un peu plus, à cause du code ajouté.
+- **Rejeu de signature : plus cher.** Le nonce est écrit dans le stockage à chaque paiement ; la première écriture (de 0 à 1) coûte 20 000 gaz, les suivantes beaucoup moins. Le calcul de l'empreinte EIP-712 et le code d'OpenZeppelin alourdissent aussi le déploiement.
+- **Front-running : nettement plus cher.** Gagner demande deux transactions au lieu d'une (chacune paie 21 000 gaz de base), et l'engagement occupe deux emplacements de stockage.
+- **Déni de service : plus cher à la surenchère.** Au lieu d'un simple envoi, l'ancienne offre est inscrite dans le stockage, puis l'enchérisseur dépassé paie lui-même son retrait. En contrepartie, plus personne ne peut bloquer l'enchère.
 
 Exemple de conversion en ETH, avec la formule du cours `frais = gaz utilisé × (frais de base + pourboire)`, un frais de base de 10 gwei et un pourboire de 2 gwei, pour un retrait sur la banque corrigée (46 152 gaz) :
 
@@ -192,4 +257,5 @@ L'analyse complète se trouve dans la section « Analyse du gaz » de [docs/rapp
 
 - Hardhat 2 avec `@nomicfoundation/hardhat-toolbox` (ethers v6, Mocha, Chai)
 - Solidity 0.8.24
+- OpenZeppelin Contracts 5.4.0 (`EIP712`, `ECDSA`, `MessageHashUtils`, `Nonces`, `ReentrancyGuard`)
 - GitHub Actions et Slither (Trail of Bits) pour l'intégration continue et l'audit statique

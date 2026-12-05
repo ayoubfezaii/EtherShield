@@ -4,7 +4,7 @@ Démonstration en direct du laboratoire : une faille exploitée, sa correction, 
 
 ## Avant la démonstration (à préparer la veille)
 
-- [ ] `npm install` fait, et `npx hardhat test` affiche **15 passing**.
+- [ ] `npm install` fait, et `npx hardhat test` affiche **37 passing**.
 - [ ] La dernière exécution du workflow **Pipeline** est verte sur GitHub (onglet Actions).
 - [ ] Le rapport Slither a été téléchargé (artefact `rapport-slither`), au cas où il n'y aurait pas d'internet.
 - [ ] Deux terminaux ouverts à la racine du projet, police agrandie.
@@ -17,7 +17,7 @@ Démonstration en direct du laboratoire : une faille exploitée, sa correction, 
 
 À dire :
 
-> EtherShield est un laboratoire de sécurité des smart contracts. Il reproduit trois failles classiques : la réentrance, le contrôle d'accès manquant et l'authentification par `tx.origin`. Pour chacune, j'ai un contrat vulnérable, un contrat corrigé et des tests qui prouvent la faille puis la correction. Tout tourne sur un réseau local, avec des fonds fictifs.
+> EtherShield est un laboratoire de sécurité des smart contracts. Il reproduit six failles classiques : la réentrance, le contrôle d'accès manquant, l'authentification par `tx.origin`, le rejeu de signature, le front-running et le déni de service par appel externe en échec. Pour chacune, j'ai un contrat vulnérable, un contrat corrigé et des tests qui prouvent la faille puis la correction. Tout tourne sur un réseau local, avec des fonds fictifs.
 
 ### 1:00 – 2:00 · Démarrer le nœud local (1 min)
 
@@ -43,7 +43,7 @@ Terminal 2 :
 npx hardhat run scripts/deploy.js --network localhost
 ```
 
-À montrer : le tableau des 6 adresses (3 contrats vulnérables, 3 corrigés), puis les transactions de déploiement qui apparaissent dans le terminal 1.
+À montrer : le tableau des 12 adresses (6 contrats vulnérables, 6 corrigés), puis les transactions de déploiement qui apparaissent dans le terminal 1.
 
 ### 3:00 – 5:30 · Exploiter la faille (2 min 30)
 
@@ -53,7 +53,7 @@ Terminal 2 :
 npx hardhat test --network localhost --grep FAILLE
 ```
 
-À montrer : **3 passing**, un test `FAILLE` par vulnérabilité. Les transactions d'attaque défilent dans le terminal 1.
+À montrer : **8 passing**, au moins un test `FAILLE` par vulnérabilité (trois pour le rejeu de signature). Les transactions d'attaque défilent dans le terminal 1.
 
 À dire :
 
@@ -66,10 +66,15 @@ Ouvrir `BanqueVulnerable.sol`, fonction `retirer()`, et expliquer :
 3. Le solde n'étant pas encore à zéro, la banque paie encore, et ainsi de suite.
 4. Résultat du test : avec 1 ETH de mise, l'attaquant récupère les 5 ETH d'Alice et Bob en une seule transaction. `retirer()` a été rappelée 5 fois.
 
-En une phrase chacune, les deux autres failles :
+En une phrase chacune, les autres failles :
 
 - **Coffre** : `changerProprietaire()` n'a aucune vérification, n'importe qui se nomme propriétaire puis vide le coffre.
 - **Portefeuille** : il vérifie `tx.origin`, donc un contrat piège appelé par le propriétaire peut vider le portefeuille.
+- **Trésorerie** : une signature du propriétaire « payer 1 ETH » est acceptée autant de fois qu'on la soumet, et sur une autre trésorerie : le prestataire la rejoue dix fois et vide la caisse.
+- **Quiz** : la bonne réponse est lisible dans la transaction en attente ; un copieur la renvoie avec un pourboire plus élevé, passe devant dans le bloc et gagne la récompense.
+- **Enchère** : un contrat qui refuse les ethers devient meneur ; comme le remboursement de l'ancien meneur doit réussir, plus personne ne peut surenchérir.
+
+Option si le temps le permet (30 s, à prendre sur l'étape 7:00 – 8:00) : lancer `npx hardhat test test/05-front-running.test.js` et montrer, dans le test `FAILLE`, que la transaction copiée est envoyée **après** celle du joueur honnête mais exécutée **avant** dans le même bloc.
 
 ### 5:30 – 7:00 · Montrer la correction (1 min 30)
 
@@ -90,7 +95,9 @@ Puis rejouer les mêmes attaques sur les versions corrigées :
 npx hardhat test --network localhost --grep CORRECTION
 ```
 
-À montrer : **4 passing**. Les attaques échouent et les fonds restent intacts.
+À montrer : **12 passing**. Les attaques échouent et les fonds restent intacts.
+
+En une phrase, les corrections des trois dernières failles : nonce, échéance et domaine EIP-712 pour la trésorerie (OpenZeppelin) ; engagement puis révélation pour le quiz ; remboursements « pull » pour l'enchère.
 
 ### 7:00 – 8:00 · Relancer toute la suite de tests (1 min)
 
@@ -100,7 +107,7 @@ Terminal 2 :
 npx hardhat test
 ```
 
-À montrer : **15 passing**. Puis ouvrir `gas-report.txt`.
+À montrer : **37 passing**. Puis ouvrir `gas-report.txt`.
 
 À dire :
 
@@ -121,13 +128,13 @@ Dans le navigateur : onglet **Actions** → dernière exécution de **Pipeline**
 
 > Slither retrouve automatiquement la réentrance et `tx.origin`. En revanche, il ne peut pas savoir que `changerProprietaire()` aurait dû être réservée au propriétaire : c'est une erreur de logique métier. C'est pour ça que les tests d'attaque et l'analyse statique sont complémentaires.
 
-Adapter ce passage aux résultats réels, notés dans la section 7 de `docs/rapport.md`.
+Adapter ce passage aux résultats réels, notés dans la section 10 de `docs/rapport.md`.
 
 ### 9:30 – 10:00 · Conclusion (30 s)
 
 À dire :
 
-> Trois failles, trois corrections, chacune prouvée par un test. Le pipeline rejoue les tests et l'audit Slither à chaque push. À retenir : mettre à jour l'état avant les appels externes, protéger toutes les fonctions sensibles, et authentifier avec `msg.sender`, jamais `tx.origin`.
+> Six failles, six corrections, chacune prouvée par des tests. Le pipeline rejoue les tests et l'audit Slither à chaque push. À retenir : mettre à jour l'état avant les appels externes, protéger toutes les fonctions sensibles, authentifier avec `msg.sender` et jamais `tx.origin`, lier chaque signature à un nonce, une échéance et un contrat, ne rien supposer de secret dans une transaction en attente, et laisser chacun retirer ses propres fonds.
 
 Arrêter le nœud dans le terminal 1 avec `Ctrl+C`.
 

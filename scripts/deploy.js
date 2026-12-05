@@ -16,16 +16,33 @@ const { ethers } = hre;
 // On refuse tout reseau autre que le reseau Hardhat local (chainId 31337).
 const CHAIN_ID_HARDHAT = 31337n;
 
-// Les 3 paires de contrats du laboratoire : [vulnerable, corrige].
+// Parametres de demonstration des quiz (faille n°5) : empreinte keccak256 de la
+// reponse attendue et recompense fictive deposee au deploiement.
+const QUIZ_EMPREINTE_REPONSE = ethers.id("ethereum");
+const QUIZ_RECOMPENSE = ethers.parseEther("1");
+
+// Les 6 paires de contrats du laboratoire : [vulnerable, corrige].
+// `args` (facultatif) : arguments du constructeur ; `valeur` (facultatif) :
+// ethers envoyes avec le deploiement.
 const PAIRES = [
   { faille: "1. Reentrance", vulnerable: "BanqueVulnerable", corrige: "BanqueSecurisee" },
   { faille: "2. Controle d'acces", vulnerable: "CoffreVulnerable", corrige: "CoffreSecurise" },
   { faille: "3. tx.origin", vulnerable: "PortefeuilleVulnerable", corrige: "PortefeuilleSecurise" },
+  { faille: "4. Rejeu de signature", vulnerable: "TresorerieVulnerable", corrige: "TresorerieSecurisee" },
+  {
+    faille: "5. Front-running",
+    vulnerable: "QuizVulnerable",
+    corrige: "QuizSecurise",
+    args: [QUIZ_EMPREINTE_REPONSE],
+    valeur: QUIZ_RECOMPENSE,
+  },
+  { faille: "6. Deni de service", vulnerable: "EnchereVulnerable", corrige: "EnchereSecurisee" },
 ];
 
 // Deploie un contrat par son nom, attend sa confirmation et renvoie son adresse.
-async function deployer(nom) {
-  const contrat = await ethers.deployContract(nom);
+// `args` : arguments du constructeur ; `valeur` : ethers envoyes au deploiement.
+async function deployer(nom, args = [], valeur = 0n) {
+  const contrat = await ethers.deployContract(nom, args, { value: valeur });
   await contrat.waitForDeployment();
   return contrat.getAddress();
 }
@@ -39,7 +56,7 @@ async function main() {
   }
 
   // Le premier compte de test du noeud sert de deployeur (et devient proprietaire
-  // du coffre et des portefeuilles).
+  // du coffre, des portefeuilles et des tresoreries ; il finance aussi les quiz).
   const [deployeur] = await ethers.getSigners();
   console.log(`Reseau     : ${hre.network.name} (chainId ${chainId})`);
   console.log(`Deployeur  : ${deployeur.address}`);
@@ -51,9 +68,9 @@ async function main() {
     tableau.push({
       Faille: paire.faille,
       "Contrat vulnerable": paire.vulnerable,
-      "Adresse vulnerable": await deployer(paire.vulnerable),
+      "Adresse vulnerable": await deployer(paire.vulnerable, paire.args, paire.valeur),
       "Contrat corrige": paire.corrige,
-      "Adresse corrige": await deployer(paire.corrige),
+      "Adresse corrige": await deployer(paire.corrige, paire.args, paire.valeur),
     });
   }
 
