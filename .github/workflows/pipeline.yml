@@ -46,6 +46,26 @@ jobs:
       - name: Lancer les tests (avec rapport de gaz)
         run: npx hardhat test
 
+      # Audit on-chain : le contrat EtherShieldAuditor rejoue chaque attaque sur
+      # la version vulnerable puis sur la version corrigee, sur le reseau Hardhat
+      # en memoire (chainId 31337, fonds fictifs). Le rapport affiche est ajoute
+      # au resume de l'execution. Le script sort en echec si une faille n'est pas
+      # confirmee ou si une correction ne bloque pas son attaque : l'etape echoue
+      # alors, mais le rapport est publie avant.
+      - name: Audit on-chain (EtherShieldAuditor)
+        shell: bash
+        run: |
+          set -o pipefail
+          statut=0
+          npx hardhat run scripts/audit-onchain.js | tee audit-onchain.txt || statut=$?
+          {
+            echo '## Audit on-chain (EtherShieldAuditor)'
+            echo '```'
+            cat audit-onchain.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$statut"
+
       # Affiche le rapport de gaz dans le resume de l'execution (page du run).
       - name: Publier le rapport de gaz dans le resume
         if: always()

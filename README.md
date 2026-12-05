@@ -34,6 +34,7 @@ contracts/
   vulnerable/   contrats contenant volontairement une faille
   fixed/        versions corrigées
   attackers/    contrats d'attaque utilisés par les tests
+  audit/        auditeur on-chain EtherShieldAuditor et ses six modules
 test/
   01-reentrance.test.js
   02-controle-acces.test.js
@@ -41,13 +42,16 @@ test/
   04-rejeu-signature.test.js
   05-front-running.test.js
   06-deni-de-service.test.js
+  07-auditeur-onchain.test.js
 scripts/
-  deploy.js     déploiement des contrats sur un nœud Hardhat local
+  deploy.js        déploiement des contrats sur un nœud Hardhat local
+  audit-onchain.js audit on-chain : rejoue toutes les attaques depuis un contrat
+  lib/preparer-audit.js  préparation hors chaîne de l'audit (partagée avec le test 07)
 docs/
-  rapport.md    rapport détaillé (dont l'audit Slither)
+  rapport.md    rapport détaillé (dont l'audit Slither et l'auditeur on-chain)
   demo.md       script de la démonstration de 10 minutes
 .github/workflows/
-  pipeline.yml  intégration continue : tests, rapport de gaz, Slither
+  pipeline.yml  intégration continue : tests, rapport de gaz, audit on-chain, Slither
 gas-report.txt  rapport de gaz, régénéré à chaque exécution des tests
 ```
 
@@ -81,13 +85,14 @@ npx hardhat test test/03-tx-origin.test.js
 npx hardhat test test/04-rejeu-signature.test.js
 npx hardhat test test/05-front-running.test.js
 npx hardhat test test/06-deni-de-service.test.js
+npx hardhat test test/07-auditeur-onchain.test.js
 ```
 
 Hardhat compile les contrats, démarre une blockchain locale en mémoire, exécute les tests puis l'arrête. Rien n'est déployé ailleurs.
 
 Les tests de front-running désactivent temporairement le minage automatique (`evm_setAutomine`) pour laisser des transactions en attente, puis le réactivent après chaque test.
 
-Résultat attendu : 37 tests réussis.
+Résultat attendu : 47 tests réussis.
 
 ```
   1 - Reentrance
@@ -151,8 +156,43 @@ Résultat attendu : 37 tests réussis.
       √ CORRECTION : le contrat bloqueur ne peut plus empecher les nouvelles offres
       √ CORRECTION : les encherisseurs depasses retirent leurs fonds malgre le bloqueur
 
-  37 passing
+  7 - Auditeur on-chain (EtherShieldAuditor)
+    √ lance l'audit complet et stocke un constat par vulnerabilite
+    √ summary() : 6 failles confirmees et 6 corrections validees
+    √ chaque constat contient les bons champs
+    √ emet un evenement FindingReported par constat, puis AuditTermine
+    √ rend l'ETH fictif restant a l'appelant
+    √ renderReport() rend un rapport texte lisible
+    √ tient dans une seule transaction, loin des limites de gaz
+    √ refuse un second audit et des fonds insuffisants
+    √ module tx.origin : l'audit doit etre lance par le proprietaire des portefeuilles
+    √ detecte une correction inefficace (fixBlocksExploit = false)
+
+  47 passing
 ```
+
+## Audit on-chain (EtherShieldAuditor)
+
+En plus des tests JavaScript, un contrat Solidity, `EtherShieldAuditor`, rejoue toutes les attaques **depuis la blockchain**. Pour chaque vulnérabilité, un module déploie le contrat vulnérable et rejoue l'attaque (faille confirmée), déploie le contrat corrigé et rejoue la même attaque dans un `try/catch` (correction validée), puis renvoie un constat structuré (`Finding`). L'auditeur stocke les six constats on-chain, émet un événement `FindingReported` pour chacun et produit un rapport texte en français (`renderReport()`).
+
+```bash
+npx hardhat run scripts/audit-onchain.js                     # réseau en mémoire
+npx hardhat run scripts/audit-onchain.js --network localhost # nœud local (npx hardhat node)
+```
+
+Le script refuse tout autre réseau que le réseau Hardhat local (chainId 31337). Il prépare d'abord hors chaîne ce qu'un contrat ne peut pas faire seul : déployer les portefeuilles `tx.origin` avec le compte qui lancera l'audit, signer les autorisations de paiement (un contrat n'a pas de clé privée), engager la réponse du quiz corrigé et avancer l'horloge du réseau local. Il lance ensuite `runFullAudit()` avec 30 ETH fictifs, affiche le rapport et se termine en échec si une faille n'est pas confirmée ou si une correction ne bloque pas son attaque.
+
+Résultat attendu :
+
+```text
+Synthese : 6 failles auditees, 6 confirmees sur les versions vulnerables, 6 corrections validees.
+...
+  Gaz de runFullAudit()   : 10600998 (17.7 % de la limite de bloc de 60000000)
+
+SUCCES : toutes les failles sont confirmees et toutes les corrections bloquent leur attaque.
+```
+
+À savoir : pour le front-running, l'auditeur **simule** l'ordre des transactions (le copieur est exécuté avant le joueur honnête dans la même transaction) ; la vraie démonstration avec la mempool reste le test 05. L'auditeur ne rejoue que des scénarios connus : il ne découvre pas de nouvelles failles. Détails et limites dans la section « Auditeur on-chain » de [docs/rapport.md](docs/rapport.md).
 
 ## Nœud local : démarrer, déployer, tester
 
@@ -192,10 +232,10 @@ Le workflow [.github/workflows/pipeline.yml](.github/workflows/pipeline.yml) s'e
 
 | Job | Étapes | Artefact produit |
 |---|---|---|
-| Compilation et tests | `npm ci`, `npx hardhat compile`, `npx hardhat test` avec le rapport de gaz | `rapport-gaz` (`gas-report.txt`) |
+| Compilation et tests | `npm ci`, `npx hardhat compile`, `npx hardhat test` avec le rapport de gaz, puis l'audit on-chain (`npx hardhat run scripts/audit-onchain.js`) | `rapport-gaz` (`gas-report.txt`) |
 | Audit Slither | analyse statique avec `crytic/slither-action` | `rapport-slither` (`slither-report.md`) |
 
-Les deux rapports sont aussi affichés dans le résumé de chaque exécution. Slither est configuré pour ne pas faire échouer le pipeline (`fail-on: none`) : les contrats vulnérables doivent produire des alertes, c'est le but du laboratoire. Les résultats sont analysés dans la section « Audit Slither » de [docs/rapport.md](docs/rapport.md).
+Les rapports de gaz et Slither sont aussi affichés dans le résumé de chaque exécution, tout comme le rapport de l'audit on-chain. L'étape « Audit on-chain (EtherShieldAuditor) » fait échouer le job si une faille n'est pas confirmée ou si une correction ne bloque pas son attaque. Slither est configuré pour ne pas faire échouer le pipeline (`fail-on: none`) : les contrats vulnérables doivent produire des alertes, c'est le but du laboratoire. Les résultats sont analysés dans la section « Audit Slither » de [docs/rapport.md](docs/rapport.md).
 
 ## Démonstration
 

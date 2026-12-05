@@ -1037,6 +1037,365 @@
       "artifacts": [
         "QuizVulnerable"
       ]
+    },
+    "C:\\Users\\user\\Documents\\diploma-verification-blockchain\\contracts\\audit\\ModuleDeniDeService.sol": {
+      "lastModificationDate": 1796469710827,
+      "contentHash": "30c91f4f0ca36bfd8d13bbe6386a8589",
+      "sourceName": "contracts/audit/ModuleDeniDeService.sol",
+      "solcConfig": {
+        "version": "0.8.24",
+        "settings": {
+          "evmVersion": "paris",
+          "optimizer": {
+            "enabled": false,
+            "runs": 200
+          },
+          "outputSelection": {
+            "*": {
+              "*": [
+                "abi",
+                "evm.bytecode",
+                "evm.deployedBytecode",
+                "evm.methodIdentifiers",
+                "metadata"
+              ],
+              "": [
+                "ast"
+              ]
+            }
+          }
+        }
+      },
+      "imports": [
+        "./AuditModules.sol",
+        "./ActeurAudit.sol",
+        "../vulnerable/EnchereVulnerable.sol",
+        "../fixed/EnchereSecurisee.sol",
+        "../attackers/AttaquantBlocage.sol"
+      ],
+      "versionPragmas": [
+        "^0.8.24"
+      ],
+      "artifacts": [
+        "ModuleDeniDeService"
+      ]
+    },
+    "C:\\Users\\user\\Documents\\diploma-verification-blockchain\\contracts\\audit\\AuditModules.sol": {
+      "lastModificationDate": 1796469594714,
+      "contentHash": "62bd168cdb5ea093607a7a13b577f312",
+      "sourceName": "contracts/audit/AuditModules.sol",
+      "solcConfig": {
+        "version": "0.8.24",
+        "settings": {
+          "evmVersion": "paris",
+          "optimizer": {
+            "enabled": false,
+            "runs": 200
+          },
+          "outputSelection": {
+            "*": {
+              "*": [
+                "abi",
+                "evm.bytecode",
+                "evm.deployedBytecode",
+                "evm.methodIdentifiers",
+                "metadata"
+              ],
+              "": [
+                "ast"
+              ]
+            }
+          }
+        }
+      },
+      "imports": [],
+      "versionPragmas": [
+        "^0.8.24"
+      ],
+      "artifacts": [
+        "IAuditModule",
+        "ModuleAuditBase"
+      ]
+    },
+    "C:\\Users\\user\\Documents\\diploma-verification-blockchain\\contracts\\audit\\ActeurAudit.sol": {
+      "lastModificationDate": 1796469594776,
+      "contentHash": "c1702306ba01b604de562e7fe33903ff",
+      "sourceName": "contracts/audit/ActeurAudit.sol",
+      "solcConfig": {
+        "version": "0.8.24",
+        "settings": {
+          "evmVersion": "paris",
+          "optimizer": {
+            "enabled": false,
+            "runs": 200
+          },
+          "outputSelection": {
+            "*": {
+              "*": [
+                "abi",
+                "evm.bytecode",
+                "evm.deployedBytecode",
+                "evm.methodIdentifiers",
+                "metadata"
+              ],
+              "": [
+                "ast"
+              ]
+            }
+          }
+        }
+      },
+      "imports": [],
+      "versionPragmas": [
+        "^0.8.24"
+      ],
+      "artifacts": [
+        "ActeurAudit"
+      ]
+    },
+    "C:\\Users\\user\\Documents\\diploma-verification-blockchain\\contracts\\audit\\ModuleFrontRunning.sol": {
+      "lastModificationDate": 1796469710773,
+      "contentHash": "301f0eb816ae686b3601599984645a6d",
+      "sourceName": "contracts/audit/ModuleFrontRunning.sol",
+      "solcConfig": {
+        "version": "0.8.24",
+        "settings": {
+          "evmVersion": "paris",
+          "optimizer": {
+            "enabled": false,
+            "runs": 200
+          },
+          "outputSelection": {
+            "*": {
+              "*": [
+                "abi",
+                "evm.bytecode",
+                "evm.deployedBytecode",
+                "evm.methodIdentifiers",
+                "metadata"
+              ],
+              "": [
+                "ast"
+              ]
+            }
+          }
+        }
+      },
+      "imports": [
+        "./AuditModules.sol",
+        "./ActeurAudit.sol",
+        "../vulnerable/QuizVulnerable.sol",
+        "../fixed/QuizSecurise.sol"
+      ],
+      "versionPragmas": [
+        "^0.8.24"
+      ],
+      "artifacts": [
+        "ModuleFrontRunning"
+      ]
+    },
+    "C:\\Users\\user\\Documents\\diploma-verification-blockchain\\contracts\\audit\\ModuleTxOrigin.sol": {
+      "lastModificationDate": 1796469710661,
+      "contentHash": "9ded407999885585034af9e4c01c8ade",
+      "sourceName": "contracts/audit/ModuleTxOrigin.sol",
+      "solcConfig": {
+        "version": "0.8.24",
+        "settings": {
+          "evmVersion": "paris",
+          "optimizer": {
+            "enabled": false,
+            "runs": 200
+          },
+          "outputSelection": {
+            "*": {
+              "*": [
+                "abi",
+                "evm.bytecode",
+                "evm.deployedBytecode",
+                "evm.methodIdentifiers",
+                "metadata"
+              ],
+              "": [
+                "ast"
+              ]
+            }
+          }
+        }
+      },
+      "imports": [
+        "./AuditModules.sol",
+        "../vulnerable/PortefeuilleVulnerable.sol",
+        "../fixed/PortefeuilleSecurise.sol",
+        "../attackers/AttaquantPhishing.sol"
+      ],
+      "versionPragmas": [
+        "^0.8.24"
+      ],
+      "artifacts": [
+        "ModuleTxOrigin"
+      ]
+    },
+    "C:\\Users\\user\\Documents\\diploma-verification-blockchain\\contracts\\audit\\ModuleRejeuSignature.sol": {
+      "lastModificationDate": 1796469710719,
+      "contentHash": "9e4bc196642c44f7fc26960766ca2000",
+      "sourceName": "contracts/audit/ModuleRejeuSignature.sol",
+      "solcConfig": {
+        "version": "0.8.24",
+        "settings": {
+          "evmVersion": "paris",
+          "optimizer": {
+            "enabled": false,
+            "runs": 200
+          },
+          "outputSelection": {
+            "*": {
+              "*": [
+                "abi",
+                "evm.bytecode",
+                "evm.deployedBytecode",
+                "evm.methodIdentifiers",
+                "metadata"
+              ],
+              "": [
+                "ast"
+              ]
+            }
+          }
+        }
+      },
+      "imports": [
+        "./AuditModules.sol",
+        "../vulnerable/TresorerieVulnerable.sol",
+        "../fixed/TresorerieSecurisee.sol"
+      ],
+      "versionPragmas": [
+        "^0.8.24"
+      ],
+      "artifacts": [
+        "ModuleRejeuSignature"
+      ]
+    },
+    "C:\\Users\\user\\Documents\\diploma-verification-blockchain\\contracts\\audit\\EtherShieldAuditor.sol": {
+      "lastModificationDate": 1796469735871,
+      "contentHash": "2ed7cf59e2d349a8541d9a8dd3fbd19e",
+      "sourceName": "contracts/audit/EtherShieldAuditor.sol",
+      "solcConfig": {
+        "version": "0.8.24",
+        "settings": {
+          "evmVersion": "paris",
+          "optimizer": {
+            "enabled": false,
+            "runs": 200
+          },
+          "outputSelection": {
+            "*": {
+              "*": [
+                "abi",
+                "evm.bytecode",
+                "evm.deployedBytecode",
+                "evm.methodIdentifiers",
+                "metadata"
+              ],
+              "": [
+                "ast"
+              ]
+            }
+          }
+        }
+      },
+      "imports": [
+        "./AuditModules.sol",
+        "@openzeppelin/contracts/utils/ReentrancyGuard.sol",
+        "@openzeppelin/contracts/utils/Strings.sol"
+      ],
+      "versionPragmas": [
+        "^0.8.24"
+      ],
+      "artifacts": [
+        "EtherShieldAuditor"
+      ]
+    },
+    "C:\\Users\\user\\Documents\\diploma-verification-blockchain\\contracts\\audit\\ModuleReentrance.sol": {
+      "lastModificationDate": 1796469619338,
+      "contentHash": "66c741a934a0c435eb7634eac4fd12af",
+      "sourceName": "contracts/audit/ModuleReentrance.sol",
+      "solcConfig": {
+        "version": "0.8.24",
+        "settings": {
+          "evmVersion": "paris",
+          "optimizer": {
+            "enabled": false,
+            "runs": 200
+          },
+          "outputSelection": {
+            "*": {
+              "*": [
+                "abi",
+                "evm.bytecode",
+                "evm.deployedBytecode",
+                "evm.methodIdentifiers",
+                "metadata"
+              ],
+              "": [
+                "ast"
+              ]
+            }
+          }
+        }
+      },
+      "imports": [
+        "./AuditModules.sol",
+        "../vulnerable/BanqueVulnerable.sol",
+        "../fixed/BanqueSecurisee.sol",
+        "../attackers/AttaquantReentrance.sol"
+      ],
+      "versionPragmas": [
+        "^0.8.24"
+      ],
+      "artifacts": [
+        "ModuleReentrance"
+      ]
+    },
+    "C:\\Users\\user\\Documents\\diploma-verification-blockchain\\contracts\\audit\\ModuleControleAcces.sol": {
+      "lastModificationDate": 1796469799401,
+      "contentHash": "b839d843093258a0b2617234c517ba97",
+      "sourceName": "contracts/audit/ModuleControleAcces.sol",
+      "solcConfig": {
+        "version": "0.8.24",
+        "settings": {
+          "evmVersion": "paris",
+          "optimizer": {
+            "enabled": false,
+            "runs": 200
+          },
+          "outputSelection": {
+            "*": {
+              "*": [
+                "abi",
+                "evm.bytecode",
+                "evm.deployedBytecode",
+                "evm.methodIdentifiers",
+                "metadata"
+              ],
+              "": [
+                "ast"
+              ]
+            }
+          }
+        }
+      },
+      "imports": [
+        "./AuditModules.sol",
+        "./ActeurAudit.sol",
+        "../vulnerable/CoffreVulnerable.sol",
+        "../fixed/CoffreSecurise.sol"
+      ],
+      "versionPragmas": [
+        "^0.8.24"
+      ],
+      "artifacts": [
+        "ModuleControleAcces"
+      ]
     }
   }
 }

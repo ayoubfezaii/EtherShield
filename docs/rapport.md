@@ -4,7 +4,7 @@ Module Blockchain, TEK-UP, ING-4-SSIR
 
 ## 1. Objet du rapport
 
-Ce rapport présente six vulnérabilités classiques des smart contracts Ethereum, reproduites dans un laboratoire local. Pour chacune, il décrit la faille, sa sévérité, son impact, sa cause racine, la preuve apportée par les tests, la correction appliquée, le résultat de la validation et les limites qui subsistent après correction. Une section est réservée aux résultats de l'audit statique Slither.
+Ce rapport présente six vulnérabilités classiques des smart contracts Ethereum, reproduites dans un laboratoire local. Pour chacune, il décrit la faille, sa sévérité, son impact, sa cause racine, la preuve apportée par les tests, la correction appliquée, le résultat de la validation et les limites qui subsistent après correction. Une section est réservée aux résultats de l'audit statique Slither, une autre à l'auditeur on-chain qui rejoue toutes les attaques depuis un contrat.
 
 Tout le laboratoire s'exécute sur le réseau local Hardhat, avec des comptes de test et des fonds fictifs. Aucun fonds réel ni réseau public n'est impliqué.
 
@@ -15,8 +15,9 @@ Tout le laboratoire s'exécute sur le réseau local Hardhat, avec des comptes de
 | Contrats vulnérables | `contracts/vulnerable/` : `BanqueVulnerable`, `CoffreVulnerable`, `PortefeuilleVulnerable`, `TresorerieVulnerable`, `QuizVulnerable`, `EnchereVulnerable` |
 | Contrats corrigés | `contracts/fixed/` : `BanqueSecurisee`, `CoffreSecurise`, `PortefeuilleSecurise`, `TresorerieSecurisee`, `QuizSecurise`, `EnchereSecurisee` |
 | Contrats d'attaque | `contracts/attackers/` : `AttaquantReentrance`, `AttaquantPhishing`, `AttaquantBlocage` |
-| Tests | `test/01-reentrance.test.js`, `test/02-controle-acces.test.js`, `test/03-tx-origin.test.js`, `test/04-rejeu-signature.test.js`, `test/05-front-running.test.js`, `test/06-deni-de-service.test.js` |
+| Tests | `test/01-reentrance.test.js`, `test/02-controle-acces.test.js`, `test/03-tx-origin.test.js`, `test/04-rejeu-signature.test.js`, `test/05-front-running.test.js`, `test/06-deni-de-service.test.js`, `test/07-auditeur-onchain.test.js` |
 | Outils | Hardhat 2, Solidity 0.8.24, ethers v6, Mocha/Chai, hardhat-gas-reporter, Slither, OpenZeppelin Contracts 5.4.0 |
+| Auditeur on-chain | `contracts/audit/` : `EtherShieldAuditor`, six modules d'audit, `ActeurAudit` ; `scripts/audit-onchain.js` (section 11) |
 | Intégration continue | GitHub Actions, `.github/workflows/pipeline.yml` |
 
 Démarche suivie pour chaque vulnérabilité :
@@ -26,7 +27,8 @@ Démarche suivie pour chaque vulnérabilité :
 3. écrire le contrat corrigé ;
 4. rejouer exactement la même attaque et vérifier qu'elle échoue (test `CORRECTION`) ;
 5. vérifier que l'usage légitime fonctionne dans les deux versions ;
-6. confronter le résultat à l'analyse statique de Slither (section 10).
+6. confronter le résultat à l'analyse statique de Slither (section 10) ;
+7. rejouer toutes les attaques on-chain avec l'auditeur `EtherShieldAuditor` (section 11).
 
 ## 3. Synthèse
 
@@ -158,7 +160,7 @@ Conclusion : la faille est démontrée sur la version vulnérable et corrigée s
 - **Destinataire qui refuse les ethers.** Si un client est un contrat dont `receive()` échoue toujours, son propre retrait échoue toujours. Ses fonds restent bloqués, sans effet sur les autres clients. Un modèle « pull payment » plus élaboré permettrait de retirer vers une autre adresse.
 - **Code non audité.** Le verrou est écrit à la main à des fins pédagogiques. En production, on utilise le `ReentrancyGuard` d'OpenZeppelin, audité et moins coûteux en gaz.
 - **Couverture des tests.** Les tests rejouent un seul scénario d'attaque (réentrance sur la même fonction). Ils ne prouvent pas l'absence de toute autre forme de réentrance.
-- **Coût.** Le verrou augmente le coût de `retirer()` d'environ 16 000 gaz (section 12).
+- **Coût.** Le verrou augmente le coût de `retirer()` d'environ 16 000 gaz (section 13).
 
 ## 5. Vulnérabilité n°2 : contrôle d'accès manquant
 
@@ -352,7 +354,7 @@ function transferer(address payable destinataire, uint256 montant) external {
 | `PortefeuilleSecurise > CORRECTION : le meme hameconnage echoue et les fonds restent intacts` | Réussi : appel rejeté avec `Pas le proprietaire`, les 10 ETH restent dans le portefeuille. |
 | `PortefeuilleSecurise > refuse l'adresse zero comme destinataire` | Réussi : appel rejeté avec `Adresse zero interdite`, les 10 ETH restent dans le portefeuille. |
 
-Conclusion : la faille est démontrée sur la version vulnérable et corrigée sur la version sécurisée. Grâce au propriétaire `immutable`, un transfert coûte même moins de gaz qu'avant la correction (section 12).
+Conclusion : la faille est démontrée sur la version vulnérable et corrigée sur la version sécurisée. Grâce au propriétaire `immutable`, un transfert coûte même moins de gaz qu'avant la correction (section 13).
 
 ### 6.8 Limites résiduelles
 
@@ -474,7 +476,7 @@ Conclusion : les trois formes de rejeu (même contrat, autre instance, signature
 - **Pas de révocation explicite.** Le propriétaire ne peut annuler une autorisation signée qu'en attendant son échéance, ou en faisant consommer son nonce par une autre signature. Une fonction d'annulation (incrémenter son propre nonce) serait utile.
 - **Clé unique.** Toute la sécurité repose sur la clé du propriétaire : une signature arrachée par hameçonnage reste valable jusqu'à son échéance. Les échéances doivent donc rester courtes.
 - **Comptes-contrats.** Seules les signatures ECDSA de comptes classiques sont acceptées. Un propriétaire qui serait un portefeuille multi-signatures devrait passer par `SignatureChecker` (ERC-1271).
-- **Coût.** L'écriture du nonce et le calcul EIP-712 ajoutent entre 6 000 et 23 000 gaz par paiement (section 12).
+- **Coût.** L'écriture du nonce et le calcul EIP-712 ajoutent entre 6 000 et 23 000 gaz par paiement (section 13).
 
 ## 8. Vulnérabilité n°5 : front-running (ordre des transactions)
 
@@ -584,7 +586,7 @@ Conclusion : la même manœuvre d'ordonnancement (minage automatique désactivé
 - **Course entre joueurs honnêtes.** Si deux joueurs se sont engagés avec la bonne réponse, le premier à révéler gagne : la révélation reste sensible à l'ordre des transactions entre eux. Récompenser l'engagement le plus ancien parmi les révélations valides, après une phase de révélation fermée, supprimerait cette course.
 - **Censure.** Un validateur peut retarder ou exclure une transaction. Le schéma ne protège pas contre un validateur malveillant qui censure la révélation du joueur honnête.
 - **Délai basé sur l'horodatage.** `block.timestamp` peut être légèrement ajusté par le validateur ; un délai de quelques secondes ne serait pas fiable. Une minute laisse une marge suffisante dans ce laboratoire.
-- **Ergonomie et coût.** Deux transactions au lieu d'une, un secret à conserver entre les deux phases, et un coût total plus que doublé (section 12).
+- **Ergonomie et coût.** Deux transactions au lieu d'une, un secret à conserver entre les deux phases, et un coût total plus que doublé (section 13).
 
 ## 9. Vulnérabilité n°6 : déni de service par appel externe en échec
 
@@ -690,11 +692,11 @@ Conclusion : la faille est démontrée sur la version vulnérable et corrigée s
 - **Action supplémentaire pour les utilisateurs.** Les enchérisseurs dépassés doivent penser à retirer leurs fonds, et payer le gaz de ce retrait.
 - **Enchère sans fin.** Le jeu « roi de la colline » de ce laboratoire n'a ni date de fin ni vendeur : la meilleure offre reste dans le contrat. Une vraie enchère ajouterait une clôture et un retrait du vendeur, protégés de la même façon.
 - **Autres formes de déni de service.** La correction traite l'échec d'un appel externe. Elle ne traite pas les dénis de service par épuisement du gaz (boucle sur un tableau qui grandit sans limite, SWC-128), absents de ce contrat mais fréquents ailleurs.
-- **Coût.** Une surenchère coûte environ 13 000 gaz de plus, et le retrait est une transaction séparée (section 12).
+- **Coût.** Une surenchère coûte environ 13 000 gaz de plus, et le retrait est une transaction séparée (section 13).
 
 ## 10. Audit Slither
 
-> **Note — mise à jour à venir.** Les résultats ci-dessous portent sur les trois premières vulnérabilités (commits `9acd5dc` et `c8a3c59`). Les contrats des vulnérabilités 4 à 6 (`TresorerieVulnerable`/`TresorerieSecurisee`, `QuizVulnerable`/`QuizSecurise`, `EnchereVulnerable`/`EnchereSecurisee`, `AttaquantBlocage`) et les bibliothèques OpenZeppelin qu'ils importent n'ont pas encore été analysés. Cette section sera mise à jour après la prochaine exécution du pipeline : nouveau total de findings, classification des nouveaux findings et vérification que les contrats corrigés ne présentent pas de finding de sévérité Haute, Moyenne ou Faible.
+> **Note — mise à jour à venir.** Les résultats ci-dessous portent sur les trois premières vulnérabilités (commits `9acd5dc` et `c8a3c59`). Les contrats des vulnérabilités 4 à 6 (`TresorerieVulnerable`/`TresorerieSecurisee`, `QuizVulnerable`/`QuizSecurise`, `EnchereVulnerable`/`EnchereSecurisee`, `AttaquantBlocage`), les contrats de l'auditeur on-chain (`contracts/audit/`) et les bibliothèques OpenZeppelin qu'ils importent n'ont pas encore été analysés. Cette section sera mise à jour après la prochaine exécution du pipeline : nouveau total de findings, classification des nouveaux findings et vérification que les contrats corrigés ne présentent pas de finding de sévérité Haute, Moyenne ou Faible.
 
 ### Évolution
 | Analyse | Commit | Findings |
@@ -729,9 +731,136 @@ Slither n'a pas détecté la faille de contrôle d'accès de CoffreVulnerable
 (n'importe qui peut se nommer propriétaire). Seuls les tests automatisés la mettent
 en évidence : l'analyse statique ne remplace pas les tests.
 
-## 11. Exécution
+## 11. Auditeur on-chain (EtherShieldAuditor)
 
-### 11.1 Tests
+Fichiers : `contracts/audit/` (`AuditModules.sol`, `ActeurAudit.sol`, six modules, `EtherShieldAuditor.sol`), `scripts/lib/preparer-audit.js`, `scripts/audit-onchain.js`, `test/07-auditeur-onchain.test.js`.
+
+### 11.1 Objectif
+
+Les tests Hardhat prouvent les failles et les corrections depuis JavaScript. L'auditeur on-chain fait la même démonstration **depuis la blockchain elle-même** : un contrat Solidity déploie chaque contrat vulnérable et rejoue l'attaque (faille confirmée), déploie le contrat corrigé et rejoue la même attaque (correction validée), puis enregistre un rapport structuré on-chain. Le résultat est lisible par n'importe qui (`getReport()`, `summary()`, `renderReport()`) et chaque constat est publié dans un événement.
+
+L'auditeur est exécuté à chaque push par le pipeline (section 12.3).
+
+### 11.2 Architecture
+
+```text
+EtherShieldAuditor ── runFullAudit() ──┬─> ModuleReentrance      (BanqueVulnerable / BanqueSecurisee / AttaquantReentrance)
+                                       ├─> ModuleControleAcces   (CoffreVulnerable / CoffreSecurise)
+                                       ├─> ModuleTxOrigin        (PortefeuilleVulnerable / PortefeuilleSecurise / AttaquantPhishing)
+                                       ├─> ModuleRejeuSignature  (TresorerieVulnerable / TresorerieSecurisee)
+                                       ├─> ModuleFrontRunning    (QuizVulnerable / QuizSecurise)
+                                       └─> ModuleDeniDeService   (EnchereVulnerable / EnchereSecurisee / AttaquantBlocage)
+```
+
+| Élément | Rôle |
+|---|---|
+| `Finding` (`AuditModules.sol`) | Constat : `id`, `title`, `severity`, `location`, `rootCause`, `fix`, `exploitSucceeded`, `fixBlocksExploit`, `vulnerableAddr`, `fixedAddr`. |
+| `IAuditModule` | Interface d'un module : `run()` (payable, renvoie un `Finding`) et `fondsRequis()` (ETH fictif nécessaire). |
+| Modules | Un par vulnérabilité. Chacun utilise les contrats **existants** des dossiers `vulnerable`, `fixed` et `attackers`, sans les modifier. |
+| `ActeurAudit` | Contrat auxiliaire qui joue un utilisateur distinct (attaquant, joueur, enchérisseur). Dans une transaction, un module n'a qu'une adresse ; les scénarios ont besoin de plusieurs `msg.sender`. |
+| `EtherShieldAuditor` | Exécute les modules, stocke les constats, émet `FindingReported` pour chacun et `AuditTermine` à la fin, rend l'ETH restant à l'appelant. |
+
+Déroulement de `runFullAudit()` :
+
+1. vérifie que l'audit n'a pas déjà eu lieu et que l'ETH fictif joint couvre la somme des `fondsRequis()` (30 ETH) ;
+2. appelle `run()` de chaque module avec sa part d'ETH ;
+3. stocke chaque `Finding` et émet `FindingReported` ;
+4. rend à l'appelant tout l'ETH présent dans l'auditeur et émet `AuditTermine(appelant, fondsRecus, fondsRendus)`.
+
+Chaque module rejoue le scénario du test Hardhat correspondant. Les attaques sur les versions corrigées sont lancées dans des blocs `try/catch` : un rejet devient `fixBlocksExploit = true` au lieu d'interrompre l'audit. Les modules vérifient aussi le message d'erreur attendu (`Pas le proprietaire`, `Signature invalide`...), l'état des fonds et, quand le scénario le prévoit, que l'usage légitime fonctionne toujours sur la version corrigée (retrait du client, paiement signé valide, victoire du joueur honnête, retrait des enchérisseurs dépassés). Une correction qui bloquerait tout, y compris les utilisateurs honnêtes, ne serait pas validée.
+
+À l'inverse, un module qui échoue pour une raison de configuration (module non préparé, fonds insuffisants, mauvais appelant) fait échouer tout l'audit : c'est un problème de mise en place, pas un constat.
+
+### 11.3 Choix de conception
+
+Trois scénarios ne peuvent pas être rejoués tels quels dans une seule transaction. Les choix retenus sont expliqués en commentaire dans chaque module.
+
+**`ModuleTxOrigin` : les portefeuilles appartiennent à l'EOA qui lance l'audit.** Pendant l'audit, `tx.origin` est le compte externe qui appelle `runFullAudit()`. Un portefeuille déployé par le module aurait le module pour propriétaire, qui ne peut jamais être `tx.origin` : l'attaque échouerait sur les deux versions et l'audit ne prouverait rien. Le script déploie donc les deux portefeuilles **avec le compte qui lancera l'audit**, les finance (10 ETH chacun) et donne leurs adresses au module. Le scénario devient fidèle à la réalité : le propriétaire signe une transaction qui aboutit au contrat piège. Le module refuse de s'exécuter si `tx.origin` n'est pas le propriétaire des portefeuilles.
+
+**`ModuleRejeuSignature` : signatures produites hors chaîne.** Un contrat ne possède pas de clé privée et ne peut pas produire de signature ECDSA. Le script déploie et finance les quatre trésoreries avec un compte de test (qui en devient propriétaire), signe les autorisations avec ce compte (le module est le destinataire : il joue le prestataire malhonnête), fait signer une autorisation par un autre compte (cas « mauvais signataire »), puis transmet le tout au module avec `definirSignatures()`. Le temps ne pouvant pas avancer dans une transaction, le refus d'une signature expirée est vérifié avec une signature dont l'échéance est déjà passée ; l'absence d'expiration de la version vulnérable est structurelle (aucun champ de date).
+
+**`ModuleFrontRunning` : ordre des transactions simulé.** `runFullAudit()` est une seule transaction : il n'y a ni mempool, ni pourboire, ni validateur qui réordonne. Le module **modélise** l'ordre : le joueur honnête prépare ses données d'appel, le copieur les lit et les exécute **en premier** (comme s'il avait payé un pourboire plus élevé), puis la transaction honnête s'exécute. Cela démontre la conséquence de l'ordre (le copieur gagne sur la version vulnérable, échoue sur la version corrigée), pas le mécanisme réel de la mempool, qui reste démontré par le test Hardhat 05. Le constat le signale dans son titre (« ordre des transactions SIMULE ») et dans sa cause racine. Par ailleurs, `QuizSecurise` impose un délai d'une minute entre l'engagement et la révélation : la phase d'engagement se fait dans une transaction séparée, `preparer()`, puis le script avance l'horloge du réseau local (`evm_increaseTime`) avant `runFullAudit()`.
+
+La préparation hors chaîne est regroupée dans `scripts/lib/preparer-audit.js`, utilisé à la fois par le script et par le test 07 : les deux rejouent exactement la même mise en place.
+
+### 11.4 Flux d'ETH fictif
+
+| Module | ETH joint | Devenir |
+|---|---:|---|
+| Réentrance | 6 | Intégralement rendu (le butin revient au module, puis le client retire son dépôt de la banque corrigée). |
+| Contrôle d'accès | 10 | Intégralement rendu. |
+| `tx.origin` | 0 | Le module récupère les 10 ETH du portefeuille vulnérable (fonds de l'EOA). Les 10 ETH du portefeuille corrigé restent en place : c'est la preuve de la correction. |
+| Rejeu de signature | 0 | Le module récupère 10 + 1 ETH des trésoreries vulnérables et 1 ETH du paiement légitime. Le reste des trésoreries corrigées (2 ETH) reste en place. |
+| Front-running | 1 | Rendu, ainsi que la récompense du quiz corrigé (1 ETH, versée lors de `preparer()`). |
+| Déni de service | 13 | 8 ETH restent immobilisés par construction : l'offre du bloqueur dans l'enchère vulnérable (2), l'offre de Carole et le crédit du bloqueur dans l'enchère corrigée (4 + 2). |
+
+Avec 30 ETH joints, l'appelant reçoit 45 ETH en retour : 30 + 23 ETH récupérés de ses propres contrats préparés hors chaîne − 8 ETH immobilisés. Le test 07 vérifie ce montant exact, et que l'auditeur et les modules terminent avec un solde nul.
+
+### 11.5 Script et intégration continue
+
+`scripts/audit-onchain.js` :
+
+1. refuse tout réseau autre que le réseau Hardhat local (chainId 31337), comme `scripts/deploy.js` ;
+2. effectue la préparation hors chaîne (portefeuilles, trésoreries, signatures, engagement du quiz, avance de l'horloge) ;
+3. déploie les six modules et l'auditeur ;
+4. appelle `runFullAudit()` avec l'ETH fictif requis ;
+5. affiche `renderReport()` et la synthèse, avec le gaz consommé ;
+6. se termine avec le code 1 si une faille n'est pas confirmée ou si une correction ne bloque pas son attaque.
+
+Dans le pipeline, l'étape « Audit on-chain (EtherShieldAuditor) » du job de tests lance ce script après les tests et copie le rapport dans le résumé de l'exécution. L'étape échoue si le script échoue, mais le rapport est publié avant.
+
+Extrait du rapport rendu par le contrat :
+
+```text
+[Faille 3] Authentification par tx.origin (SWC-115)
+  Severite      : Elevee
+  Emplacement   : contracts/vulnerable/PortefeuilleVulnerable.sol : transferer()
+  Cause racine  : tx.origin designe le signataire de la transaction et non l'appelant direct : ...
+  Correction    : Authentification par msg.sender, proprietaire immutable (PortefeuilleSecurise).
+  Version vulnerable : attaque REUSSIE -> faille confirmee (0x5fbd...0aa3)
+  Version corrigee   : attaque BLOQUEE -> correction validee (0xe7f1...0512)
+...
+Synthese : 6 failles auditees, 6 confirmees sur les versions vulnerables, 6 corrections validees.
+```
+
+Le texte du rapport est sans accents : les chaînes Solidity ordinaires n'acceptent que l'ASCII.
+
+### 11.6 Gaz
+
+`runFullAudit()` consomme 10 600 998 gaz, soit 17,7 % de la limite de bloc du réseau Hardhat (60 000 000). Il reste aussi sous le plafond de 16 777 216 gaz par transaction introduit par l'EIP-7825 sur les réseaux récents. L'audit tient donc en une seule transaction ; il n'a pas été nécessaire de le découper. L'essentiel du coût vient des déploiements effectués dans les modules (une quinzaine de contrats audités et d'acteurs) et du stockage des textes des constats.
+
+Coûts de préparation, mesurés par le rapport de gaz : déploiement de l'auditeur environ 2,4 millions de gaz, des modules de 1,3 à 4,2 millions, `ModuleFrontRunning.preparer()` 1 780 376, `ModuleRejeuSignature.definirSignatures()` environ 476 600.
+
+### 11.7 Validation
+
+Test : `test/07-auditeur-onchain.test.js`, 10 tests.
+
+| Test | Ce qui est vérifié |
+|---|---|
+| `lance l'audit complet et stocke un constat par vulnerabilite` | 6 modules, 6 constats. |
+| `summary() : 6 failles confirmees et 6 corrections validees` | `summary()` renvoie (6, 6, 6). |
+| `chaque constat contient les bons champs` | Identifiant, sévérité, emplacement, textes non vides, deux drapeaux vrais, adresses distinctes désignant des contrats du bon type ; adresses des contrats préparés hors chaîne ; mention de la simulation pour le front-running. |
+| `emet un evenement FindingReported par constat, puis AuditTermine` | Six événements `FindingReported` avec les bons arguments, puis `AuditTermine`. |
+| `rend l'ETH fictif restant a l'appelant` | Montant rendu exact (45 ETH pour 30 joints), solde de l'appelant, auditeur et modules à zéro. |
+| `renderReport() rend un rapport texte lisible` | Les six constats et la synthèse figurent dans le texte, sans aucun « NON ». |
+| `tient dans une seule transaction, loin des limites de gaz` | Gaz inférieur au quart de la limite de bloc et au plafond EIP-7825. |
+| `refuse un second audit et des fonds insuffisants` | `Audit deja effectue`, `Fonds fictifs insuffisants`. |
+| `module tx.origin : l'audit doit etre lance par le proprietaire des portefeuilles` | Lancé par un autre compte, l'audit est refusé (`Portefeuilles non detenus par tx.origin`). |
+| `detecte une correction inefficace (fixBlocksExploit = false)` | Un module `tx.origin` à qui l'on donne un portefeuille vulnérable comme « version corrigée » produit (1, 1, 0) et le texte « correction NON validee » : l'auditeur n'est pas un simple tampon. |
+
+### 11.8 Limites
+
+- **Scénarios connus uniquement.** L'auditeur rejoue des attaques écrites à l'avance contre des contrats connus. Il ne peut pas découvrir une nouvelle faille, ni prouver qu'un contrat corrigé est sûr face à une autre attaque. Un résultat « 6 corrections validées » signifie « ces six attaques précises échouent », rien de plus.
+- **Ordre des transactions simulé.** Pour le front-running, l'ordre est modélisé à l'intérieur d'une transaction. La mempool, les pourboires et le réordonnancement par le validateur ne sont pas reproduits on-chain ; seul le test Hardhat 05 les démontre réellement.
+- **Dépendance à une préparation hors chaîne.** Les failles `tx.origin` et rejeu de signature exigent des comptes externes (propriétaire des portefeuilles, clés de signature), et le front-running une avance de l'horloge. L'audit n'est donc pas autonome : il dépend du script de préparation, et ne peut pas être lancé par n'importe qui.
+- **Exécution unique.** Un auditeur ne peut être exécuté qu'une fois (les portefeuilles et trésoreries préparés sont vidés, les nonces consommés). Le script déploie un nouvel ensemble à chaque lancement.
+- **Fonds immobilisés.** 8 ETH fictifs restent dans les enchères auditées, par construction du scénario de déni de service.
+- **Coût.** Plus de 10 millions de gaz pour une transaction : acceptable sur un réseau local, impensable sur un réseau public. L'auditeur est un outil de laboratoire, pas un service à déployer.
+- **Réseau local uniquement.** L'auditeur déploie et attaque des contrats volontairement vulnérables ; le script refuse tout autre réseau que le réseau Hardhat local.
+
+## 12. Exécution
+
+### 12.1 Tests
 
 Prérequis : Node.js 20 ou plus récent.
 
@@ -749,9 +878,10 @@ npx hardhat test test/03-tx-origin.test.js
 npx hardhat test test/04-rejeu-signature.test.js
 npx hardhat test test/05-front-running.test.js
 npx hardhat test test/06-deni-de-service.test.js
+npx hardhat test test/07-auditeur-onchain.test.js
 ```
 
-Résultat obtenu : 37 tests réussis sur 37.
+Résultat obtenu : 47 tests réussis sur 47.
 
 | Fichier de test | Tests |
 |---|---|
@@ -761,12 +891,13 @@ Résultat obtenu : 37 tests réussis sur 37.
 | `04-rejeu-signature.test.js` | 11 |
 | `05-front-running.test.js` | 6 |
 | `06-deni-de-service.test.js` | 5 |
+| `07-auditeur-onchain.test.js` | 10 |
 
 Les tests de front-running désactivent le minage automatique pendant le scénario (`evm_setAutomine false`) et le réactivent après chaque test, même en cas d'échec (`afterEach`).
 
 Convention de nommage : un test `FAILLE` réussit quand l'attaque fonctionne sur le contrat vulnérable, un test `CORRECTION` réussit quand la même attaque échoue sur le contrat corrigé.
 
-### 11.2 Déploiement sur un nœud local
+### 12.2 Déploiement sur un nœud local
 
 ```bash
 # Terminal 1 : démarrer le nœud local (20 comptes de test avec 10 000 ETH fictifs chacun)
@@ -778,19 +909,26 @@ npx hardhat run scripts/deploy.js --network localhost
 
 Les deux quiz sont créés avec la réponse « ethereum » et une récompense fictive de 1 ETH. Le script refuse de s'exécuter sur un autre réseau que le réseau Hardhat local (chainId 31337).
 
-### 11.3 Intégration continue
+Audit on-chain (section 11), sur le réseau en mémoire ou sur le nœud local :
 
-À chaque push, le pipeline GitHub Actions installe les dépendances, compile les contrats, lance les tests avec le rapport de gaz, puis lance Slither. Le rapport de gaz (`rapport-gaz`) et le rapport Slither (`rapport-slither`) sont disponibles en artefacts de chaque exécution.
+```bash
+npx hardhat run scripts/audit-onchain.js
+npx hardhat run scripts/audit-onchain.js --network localhost
+```
 
-## 12. Analyse du gaz
+### 12.3 Intégration continue
 
-### 12.1 Méthode
+À chaque push, le pipeline GitHub Actions installe les dépendances, compile les contrats, lance les tests avec le rapport de gaz, lance l'audit on-chain (étape « Audit on-chain (EtherShieldAuditor) », dont le rapport est copié dans le résumé de l'exécution), puis lance Slither. Le rapport de gaz (`rapport-gaz`) et le rapport Slither (`rapport-slither`) sont disponibles en artefacts de chaque exécution.
+
+## 13. Analyse du gaz
+
+### 13.1 Méthode
 
 Le plugin `hardhat-gas-reporter` (inclus dans `hardhat-toolbox`) est activé dans `hardhat.config.js`. À chaque exécution de `npx hardhat test`, il mesure le gaz consommé par chaque fonction appelée et par chaque déploiement, puis écrit le résultat dans `gas-report.txt` à la racine du projet.
 
 Conditions de mesure : Solidity 0.8.24, optimiseur désactivé, réseau local Hardhat. Les valeurs ci-dessous sont copiées du rapport généré. Seules les transactions réussies sont mesurées : les appels rejetés (attaques bloquées) n'apparaissent pas. Exception : dans les tests de front-running, les transactions en échec sont réellement minées (minage manuel), et le rapport les compte dans la colonne Min de `repondre()` et `reveler()`.
 
-### 12.2 Tableau comparatif
+### 13.2 Tableau comparatif
 
 | Vulnérabilité | Opération | Version vulnérable (gaz) | Version corrigée (gaz) | Écart |
 |---|---|---:|---:|---:|
@@ -829,7 +967,7 @@ Ces valeurs tiennent compte des durcissements appliqués après l'audit Slither 
 | `AttaquantBlocage` | Déploiement | 352 157 |
 | | `encherir()` (selon l'enchère visée et l'état de l'enchère) | 52 508 à 77 014 |
 
-### 12.3 Interprétation
+### 13.3 Interprétation
 
 **Réentrance : la correction coûte plus cher.**
 
@@ -882,7 +1020,7 @@ Le surcoût (environ 73 000 gaz par partie gagnée) est le prix du schéma engag
 
 Le surcoût est le prix de l'indépendance entre utilisateurs : personne ne peut plus bloquer l'enchère des autres.
 
-### 12.4 Exemple de conversion du gaz en ETH
+### 13.4 Exemple de conversion du gaz en ETH
 
 Formule du cours :
 
@@ -906,13 +1044,13 @@ Le même retrait sur la banque vulnérable consomme 30 299 gaz :
 
 La protection contre la réentrance coûte donc 190 236 gwei de plus par retrait, soit 0,000190236 ETH. Dans le test d'attaque, la faille permet de voler 5 ETH en une seule transaction.
 
-### 12.5 Limites
+### 13.5 Limites
 
 - Les mesures sont faites sans optimiseur. Avec l'optimiseur de Solidity activé, les valeurs absolues baisseraient, mais le sens des écarts resterait le même.
-- La colonne « # calls » de `gas-report.txt` compte certaines transactions plusieurs fois avec cette version du plugin. Elle ne doit pas être utilisée ; pour les vulnérabilités 1 à 3, les valeurs de gaz sont identiques d'un appel à l'autre (colonnes Min et Max vides). Pour les vulnérabilités 4 à 6, Min et Max diffèrent selon la situation (premier usage d'un emplacement de stockage, appelant déjà « chaud », transaction en échec minée) : la colonne Avg n'a donc pas de sens, et le tableau 12.2 retient le cas représentatif.
+- La colonne « # calls » de `gas-report.txt` compte certaines transactions plusieurs fois avec cette version du plugin. Elle ne doit pas être utilisée ; pour les vulnérabilités 1 à 3, les valeurs de gaz sont identiques d'un appel à l'autre (colonnes Min et Max vides). Pour les vulnérabilités 4 à 6, Min et Max diffèrent selon la situation (premier usage d'un emplacement de stockage, appelant déjà « chaud », transaction en échec minée) : la colonne Avg n'a donc pas de sens, et le tableau 13.2 retient le cas représentatif.
 - Les tests lancés contre un nœud local (`--network localhost`) réécrivent aussi `gas-report.txt`. Pour obtenir le rapport complet, relancer `npx hardhat test` sans option.
 
-## 13. Recommandations générales
+## 14. Recommandations générales
 
 1. Appliquer systématiquement l'ordre Checks-Effects-Interactions dans toute fonction qui effectue un appel externe.
 2. Protéger chaque fonction sensible par un contrôle d'accès explicite, et auditer la visibilité de toutes les fonctions.
@@ -921,10 +1059,10 @@ La protection contre la réentrance coûte donc 190 236 gwei de plus par retrait
 5. Ne jamais supposer qu'une transaction en attente est secrète ni que l'ordre d'exécution suit l'ordre d'envoi ; utiliser un schéma engagement-révélation quand une information doit rester cachée jusqu'à son exécution.
 6. Ne jamais faire dépendre une action d'un utilisateur du succès d'un appel externe vers un autre utilisateur ; préférer les remboursements « pull ».
 7. S'appuyer sur des bibliothèques auditées (OpenZeppelin : `ReentrancyGuard`, `Ownable2Step`, `AccessControl`, `EIP712`, `ECDSA`, `Nonces`) plutôt que de réécrire ces mécanismes.
-8. Combiner plusieurs méthodes de vérification : tests d'attaque, analyse statique (Slither) et revue de code. Aucune ne suffit seule.
+8. Combiner plusieurs méthodes de vérification : tests d'attaque, rejeu on-chain des attaques connues (auditeur), analyse statique (Slither) et revue de code. Aucune ne suffit seule : l'auditeur et les tests ne rejouent que des scénarios connus, Slither ne voit pas les erreurs de logique métier.
 9. Automatiser ces vérifications dans un pipeline d'intégration continue, pour qu'elles soient rejouées à chaque modification.
 
-## 14. Références
+## 15. Références
 
 - SWC Registry : SWC-105, SWC-106, SWC-107, SWC-113, SWC-114, SWC-115, SWC-121 — https://swcregistry.io
 - EIP-712, « Typed structured data hashing and signing » — https://eips.ethereum.org/EIPS/eip-712
